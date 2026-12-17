@@ -23,7 +23,11 @@
     { id: 'ajaib', label: 'Ajaib' },
     { id: 'hp', label: 'Hitam-Putih' },
     { id: 'abu', label: 'Abu-abu' },
-    { id: 'hemat', label: 'Hemat Tinta' }
+    { id: 'hemat', label: 'Hemat Tinta' },
+    { id: 'tajam', label: 'Tajam' },
+    { id: 'cerah', label: 'Cerah' },
+    { id: 'hidup', label: 'Warna Hidup' },
+    { id: 'tebal', label: 'Teks Tebal' }
   ];
 
   const pref = readJSON(LS_PREF, {});
@@ -740,6 +744,7 @@
 
   /** Terapkan filter + kecerahan. Mengembalikan canvas baru. */
   function applyFilter(src, id, br) {
+    if (FILTER_BARU[id]) return FILTER_BARU[id](src, br || 0);
     br = br || 0;
     const w = src.width, h = src.height, out = newCanvas(w, h), x = ctx2d(out);
     x.drawImage(src, 0, 0);
@@ -773,6 +778,44 @@
     x.putImageData(img, 0, 0);
     return out;
   }
+
+  // ---------- filter tambahan: Tajam, Cerah, Warna Hidup, Teks Tebal ----------
+  function sdEdit(cv, fn) { const x = ctx2d(cv), id = x.getImageData(0, 0, cv.width, cv.height); fn(id.data, cv.width * cv.height); x.putImageData(id, 0, 0); return cv; }
+  function sdSharpen(cv, amount) {                     // unsharp mask ringan (blur via skala ½, cepat & hemat memori)
+    const w = cv.width, h = cv.height;
+    const s = newCanvas(Math.max(1, w / 2), Math.max(1, h / 2)), sx = s.getContext('2d');
+    sx.imageSmoothingQuality = 'high'; sx.drawImage(cv, 0, 0, s.width, s.height);
+    const b = newCanvas(w, h), bx = ctx2d(b); bx.imageSmoothingQuality = 'high'; bx.drawImage(s, 0, 0, w, h);
+    const bd = bx.getImageData(0, 0, w, h).data;
+    return sdEdit(cv, d => { for (let i = 0; i < d.length; i += 4) { d[i] += (d[i] - bd[i]) * amount; d[i + 1] += (d[i + 1] - bd[i + 1]) * amount; d[i + 2] += (d[i + 2] - bd[i + 2]) * amount; } });
+  }
+  function sdAutoLevels(d, n, gamma, br) {             // regangkan kontras tiap warna (1%–99%)
+    for (let c = 0; c < 3; c++) {
+      const hist = new Uint32Array(256);
+      for (let i = c; i < n * 4; i += 4) hist[d[i]]++;
+      let lo = 0, hi = 255, acc = 0;
+      while (lo < 255 && (acc += hist[lo]) < n * 0.01) lo++;
+      acc = 0; while (hi > 0 && (acc += hist[hi]) < n * 0.01) hi--;
+      if (hi - lo < 20) { lo = 0; hi = 255; }
+      const lut = new Uint8ClampedArray(256);
+      for (let v = 0; v < 256; v++) { let t = (v - lo) / (hi - lo); t = t < 0 ? 0 : t > 1 ? 1 : t; lut[v] = 255 * Math.pow(t, gamma) + br; }
+      for (let i = c; i < n * 4; i += 4) d[i] = lut[d[i]];
+    }
+  }
+  function sdSaturate(d, n, f) {
+    for (let i = 0; i < n * 4; i += 4) {
+      const l = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      d[i] = l + (d[i] - l) * f; d[i + 1] = l + (d[i + 1] - l) * f; d[i + 2] = l + (d[i + 2] - l) * f;
+    }
+  }
+  const LUT_TEBAL = new Uint8ClampedArray(256);
+  for (let i = 0; i < 256; i++) LUT_TEBAL[i] = levels(i, 70, 215, 1.4);
+  const FILTER_BARU = {
+    tajam: (src, br) => sdSharpen(applyFilter(src, 'ajaib', br), 0.7),
+    cerah: (src, br) => sdSharpen(sdEdit(applyFilter(src, 'asli', 0), (d, n) => sdAutoLevels(d, n, 0.85, br)), 0.45),
+    hidup: (src, br) => sdSharpen(sdEdit(applyFilter(src, 'asli', 0), (d, n) => { sdAutoLevels(d, n, 0.9, br); sdSaturate(d, n, 1.45); }), 0.45),
+    tebal: (src, br) => sdSharpen(sdEdit(applyFilter(src, 'abu', 0), d => { for (let i = 0; i < d.length; i += 4) { const v = LUT_TEBAL[d[i]] + br; d[i] = d[i + 1] = d[i + 2] = v; } }), 0.6)
+  };
 
   const FL = { preview: null, thumbSrc: null, raf: 0 };
   function openFilter() {
