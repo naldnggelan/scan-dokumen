@@ -241,3 +241,6 @@ h1, h2, p { margin: 0; }
 #scr-camera .top-bar { gap: 6px; }
 #scr-camera .step-badge { padding: 0 10px; font-size: 12px; }
 #btn-ktp-skip { padding: 0 12px; }
+
+/* ---------- footer ---------- */
+.app-footer { margin-top: auto; padding: 28px 16px 6px; text-align: center; font-size: 12px; color: var(--muted); letter-spacing: 0.02em; }
