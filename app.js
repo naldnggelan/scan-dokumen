@@ -295,6 +295,7 @@
     if (docs) { S.docs = docs; renderDocs(); } else loadDocs();
   }
   function setMeUI() {
+    try { updateDriveUI(); } catch (e) { /* abaikan */ }
     const nama = S.me.nama || S.me.email || '';
     $('#me-nama').textContent = nama;
     const ini = nama.split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || '?';
@@ -347,12 +348,14 @@
         '<span class="doc-bar' + (/ktp|kartu/i.test(d.nama) ? ' gold' : '') + '" aria-hidden="true"></span>' +
         '<span class="doc-meta"><span class="doc-name" style="display:block">' + esc(d.nama.replace(/\.pdf$/i, '')) + '</span>' +
         '<span class="doc-sub" style="display:block">' + esc(fmtDate(d.dibuat)) + ' · ' + d.halaman + ' halaman · ' + fmtSize(d.ukuranKb) + (d.ocr ? '<span class="tag">OCR</span>' : '') + '</span></span>' +
-        '<span class="doc-tag" aria-hidden="true">PDF</span>' +
+        (d.lokasi === 'drive' ? '<span class="doc-tag drive">' + icCloud(11) + 'Drive saya</span>' : '<span class="doc-tag arsip">Arsip aplikasi</span>') +
       '</button>'
     ).join('');
   }
 
   async function fetchDocBlob(id) {
+    const d = S.docs.find(x => x.id === id);
+    if (d && d.lokasi === 'drive') return fetchDriveBlob(d);
     busy('Mengambil dokumen…');
     const r = await api('doc.get', { id: id });
     idle();
@@ -969,6 +972,7 @@
   // ============================================================
   function openSave() {
     show('save');
+    updateDriveUI();
     if (!$('#file-name').value) $('#file-name').value = defaultName();
     renderPages();
     setSeg('#seg-paper', 'paper', S.paper);
@@ -1087,30 +1091,176 @@
     return /\.pdf$/i.test(n) ? n : n + '.pdf';
   }
 
+  /** v3.2: PDF disimpan langsung ke Google Drive milik pengguna; server hanya mencatat. */
   async function savePdf() {
     if (!S.pages.length) { toast('Belum ada halaman.', true); return; }
+    if (!driveTokenValid()) {                          // izin diminta langsung dari klik (jendela Google)
+      if (!driveInfo()) { openDriveIntro(); return; }   // pertama kali: penjelasan dulu
+      try { await driveRequestToken(); } catch (e) { toast(e.message, true); return; }
+    }
     let blob;
     try { blob = await buildPdf(); }
     catch (e) { idle(); toast('Gagal menyusun PDF: ' + e.message, true); return; }
     if (blob.size > S.maksUploadMb * 1024 * 1024) { idle(); toast('PDF ' + fmtSize(blob.size / 1024) + ' melebihi batas ' + S.maksUploadMb + ' MB. Pilih kualitas Standar.', true); return; }
-    busy('Mengunggah ke Google Drive…', 95);
     const nama = currentFileName();
-    const r = await api('doc.upload', {
-      nama: nama, base64: abToBase64(await blob.arrayBuffer()),
-      halaman: S.pages.length, ocr: S.ocr, kertas: S.paper
+    let f;
+    try {
+      busy('Menyiapkan folder di Google Drive Anda…', 0);
+      const folder = await driveFolder();
+      busy('Mengunggah ke Google Drive Anda…', 0);
+      f = await driveUpload(blob, nama, folder, p => busy('Mengunggah ke Google Drive Anda…', Math.round(p * 100)));
+    } catch (e) {
+      idle(); toast(e.message + ' — PDF masih ada di HP, tekan tombol bagikan untuk menyimpan.', true); return;
+    }
+    busy('Mencatat di riwayat…', 100);
+    const r = await api('doc.register', {
+      driveId: f.id, nama: f.name || nama, halaman: S.pages.length, ocr: S.ocr, kertas: S.paper, ukuranKb: Math.round(blob.size / 1024)
     });
     idle();
-    if (!r.success) { toast(r.message + ' — PDF masih ada di HP, tekan tombol bagikan untuk menyimpan.', true); return; }
-    S.docs.unshift(r.data);
-    const done = { blob: blob, nama: r.data.nama };
+    const doc = r.success ? r.data : { id: '', nama: f.name || nama, halaman: S.pages.length, lokasi: 'drive', driveId: f.id };
+    if (r.success) S.docs.unshift(r.data);
+    else toast('PDF sudah tersimpan di Google Drive Anda, tapi belum tercatat di riwayat: ' + r.message, true);
+    const done = { blob: blob, nama: doc.nama, driveId: f.id };
+    const halaman = S.pages.length;
     S.pages = []; S.lastPdf = null; S.queue = [];
     $('#file-name').value = '';
     goHome(); renderDocs();
     S.justSaved = done;
-    openSheet('Tersimpan di Google Drive ✓',
-      '<p class="muted">' + esc(done.nama) + ' · ' + fmtSize(blob.size / 1024) + '</p><div class="sheet-list">' +
-      sheetItem('saved-share', 'Bagikan', IC.share) + sheetItem('saved-download', 'Unduh ke HP', IC.down) + '</div>' +
-      '<button class="btn btn-primary btn-block" data-act="sheet-close">Selesai</button>');
+    openSheet('Tersimpan di Google Drive Anda ✓',
+      '<div class="saved-card"><span class="doc-bar" aria-hidden="true"></span><div class="grow"><b>' + esc(done.nama) + '</b><div class="muted small">' +
+      halaman + ' halaman · ' + fmtSize(blob.size / 1024) + ' · Drive Saya › Scan Dokumen</div></div></div>' +
+      '<button class="btn btn-primary btn-block" data-act="saved-open-drive">Buka di Google Drive</button>' +
+      '<div class="row gap10"><button class="btn btn-ghost grow" data-act="saved-share">Bagikan</button><button class="btn btn-ghost grow" data-act="sheet-close">Selesai</button></div>');
+  }
+
+  // ============================================================
+  // GOOGLE DRIVE PENGGUNA (v3.2) — izin drive.file: aplikasi hanya bisa membuka file buatannya sendiri
+  // ============================================================
+  const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+  const DRIVE_API = 'https://www.googleapis.com/drive/v3/files';
+  const LS_DRIVE = 'sd_drive';                     // { email, folderId } — tanda pernah memberi izin
+  const DRV = { token: '', exp: 0, client: null, pending: null };
+  function icCloud(n) { return '<svg width="' + n + '" height="' + n + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H8a5 5 0 1 1 1.2-9.86A6 6 0 0 1 20.5 11a4 4 0 0 1-3 8z"/><path d="M12 12v5M9.5 14.5 12 12l2.5 2.5"/></svg>'; }
+  function driveInfo() { const d = readJSON(LS_DRIVE, null); return d && S.me && d.email === S.me.email ? d : null; }
+  function setDriveInfo(o) { localStorage.setItem(LS_DRIVE, JSON.stringify(o)); updateDriveUI(); }
+  function driveTokenValid() { return !!DRV.token && Date.now() < DRV.exp - 60000; }
+  function updateDriveUI() {
+    const info = driveInfo(), email = S.me ? S.me.email : '';
+    $('#drive-title').textContent = info ? 'Google Drive Anda' : 'Simpan ke Google Drive Anda';
+    $('#drive-sub').textContent = info ? email : 'Belum terhubung — izin diminta saat menyimpan';
+    $('#drive-path').classList.toggle('hidden', !info);
+    $('#drive-ok').classList.toggle('hidden', !info);
+    $('#drive-banner').classList.toggle('hidden', !info);
+    $('#drive-banner-sub').textContent = email + ' · folder Scan Dokumen';
+  }
+  function driveClient() {
+    if (DRV.client) return DRV.client;
+    if (!(window.google && google.accounts && google.accounts.oauth2) || !S.clientId) return null;
+    DRV.client = google.accounts.oauth2.initTokenClient({
+      client_id: S.clientId, scope: DRIVE_SCOPE, hint: S.me ? S.me.email : undefined,
+      callback: r => {
+        const p = DRV.pending; DRV.pending = null; if (!p) return;
+        if (r && r.access_token && google.accounts.oauth2.hasGrantedAllScopes(r, DRIVE_SCOPE)) {
+          DRV.token = r.access_token; DRV.exp = Date.now() + (Number(r.expires_in) || 3600) * 1000; p.resolve(DRV.token);
+        } else p.reject(new Error('Izin Google Drive belum diberikan. Centang izin Google Drive lalu coba lagi.'));
+      },
+      error_callback: e => {
+        const p = DRV.pending; DRV.pending = null;
+        if (p) p.reject(new Error(e && e.type === 'popup_closed' ? 'Jendela izin Google ditutup.' : e && e.type === 'popup_failed_to_open' ? 'Jendela izin Google diblokir browser. Izinkan pop-up lalu coba lagi.' : 'Gagal meminta izin Google Drive.'));
+      }
+    });
+    return DRV.client;
+  }
+  /** Minta token Drive. HARUS dipanggil langsung dari klik pengguna (membuka jendela Google). */
+  function driveRequestToken() {
+    return new Promise((resolve, reject) => {
+      const c = driveClient();
+      if (!c) { reject(new Error('Layanan Google belum termuat. Periksa internet lalu coba lagi.')); return; }
+      DRV.pending = { resolve: resolve, reject: reject };
+      c.requestAccessToken({ prompt: '' });
+    });
+  }
+  function ensureDriveToken() { return driveTokenValid() ? Promise.resolve(DRV.token) : driveRequestToken(); }
+  async function gfetch(url, opts) {
+    opts = opts || {};
+    opts.headers = Object.assign({ Authorization: 'Bearer ' + DRV.token }, opts.headers || {});
+    let r;
+    try { r = await fetch(url, opts); } catch (e) { throw new Error('Tidak bisa terhubung ke Google Drive. Periksa internet.'); }
+    if (r.status === 401) { DRV.token = ''; DRV.exp = 0; throw new Error('Izin Google Drive kedaluwarsa. Coba lagi.'); }
+    return r;
+  }
+  /** Folder "Scan Dokumen" di Drive pengguna: pakai yang tersimpan, cari, atau buat baru. */
+  async function driveFolder() {
+    const info = driveInfo();
+    if (info && info.folderId) {
+      const r = await gfetch(DRIVE_API + '/' + encodeURIComponent(info.folderId) + '?fields=id,trashed');
+      if (r.ok) { const j = await r.json(); if (!j.trashed) return info.folderId; }
+    }
+    const q = encodeURIComponent("name='Scan Dokumen' and mimeType='application/vnd.google-apps.folder' and trashed=false");
+    let r = await gfetch(DRIVE_API + '?q=' + q + '&spaces=drive&pageSize=1&fields=files(id)');
+    let id = r.ok ? (((await r.json()).files || [])[0] || {}).id : '';
+    if (!id) {
+      r = await gfetch(DRIVE_API + '?fields=id', { method: 'POST', headers: { 'Content-Type': 'application/json; charset=UTF-8' }, body: JSON.stringify({ name: 'Scan Dokumen', mimeType: 'application/vnd.google-apps.folder' }) });
+      if (!r.ok) throw new Error('Gagal membuat folder di Google Drive (' + r.status + ').');
+      id = (await r.json()).id;
+    }
+    setDriveInfo({ email: S.me.email, folderId: id });
+    return id;
+  }
+  /** Unggah PDF ke Drive pengguna (resumable + progres; cadangan: multipart). */
+  async function driveUpload(blob, nama, folderId, onPct) {
+    const meta = { name: nama, mimeType: 'application/pdf', parents: [folderId] };
+    const up = 'https://www.googleapis.com/upload/drive/v3/files';
+    const r = await gfetch(up + '?uploadType=resumable&fields=id,name', {
+      method: 'POST', headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': 'application/pdf' }, body: JSON.stringify(meta)
+    });
+    if (!r.ok) throw new Error('Google Drive menolak unggahan (' + r.status + ').');
+    const loc = r.headers.get('Location');
+    if (!loc) {
+      const b = 'sd' + Date.now();
+      const body = new Blob(['--' + b + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) + '\r\n--' + b + '\r\nContent-Type: application/pdf\r\n\r\n', blob, '\r\n--' + b + '--']);
+      const m = await gfetch(up + '?uploadType=multipart&fields=id,name', { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body: body });
+      if (!m.ok) throw new Error('Unggah ke Google Drive gagal (' + m.status + ').');
+      return m.json();
+    }
+    return new Promise((resolve, reject) => {
+      const x = new XMLHttpRequest();
+      x.open('PUT', loc);
+      x.setRequestHeader('Content-Type', 'application/pdf');
+      x.upload.onprogress = e => { if (e.lengthComputable && onPct) onPct(e.loaded / e.total); };
+      x.onload = () => {
+        if (x.status >= 200 && x.status < 300) { try { resolve(JSON.parse(x.responseText)); } catch (e) { reject(new Error('Jawaban Google Drive tidak terbaca.')); } }
+        else reject(new Error('Unggah ke Google Drive gagal (' + x.status + ').'));
+      };
+      x.onerror = () => reject(new Error('Koneksi terputus saat mengunggah.'));
+      x.send(blob);
+    });
+  }
+  async function fetchDriveBlob(d) {
+    const tok = ensureDriveToken();                 // dipanggil langsung dari klik
+    busy('Mengambil dokumen dari Google Drive…');
+    try {
+      await tok;
+      const r = await gfetch(DRIVE_API + '/' + encodeURIComponent(d.driveId) + '?alt=media');
+      if (r.status === 404) throw new Error('File tidak ditemukan di Google Drive akun ini. Mungkin sudah dihapus atau Anda memilih akun Google lain.');
+      if (!r.ok) throw new Error('Gagal mengambil file dari Google Drive (' + r.status + ').');
+      const blob = await r.blob(); idle();
+      return { blob: new Blob([blob], { type: 'application/pdf' }), nama: d.nama };
+    } catch (e) { idle(); toast(e.message, true); return null; }
+  }
+  function driveViewUrl(id) { return 'https://drive.google.com/file/d/' + encodeURIComponent(id) + '/view'; }
+  function openDriveIntro() {
+    const pt = (ic, html) => '<div>' + ic + '<span>' + html + '</span></div>';
+    const ic = d => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>';
+    openSheet('Simpan ke Google Drive Anda',
+      '<div class="drive-intro"><div class="big-ico">' + icCloud(30) + '</div>' +
+      '<p>PDF Anda disimpan di Google Drive milik Anda sendiri, bukan di server aplikasi. Izin ini hanya diminta sekali.</p>' +
+      '<div class="drive-points">' +
+      pt(ic('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'), 'PDF masuk ke folder <b>Drive Saya › Scan Dokumen</b>') +
+      pt(ic('<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>'), 'Aplikasi <b>hanya</b> bisa membuka file yang dibuatnya sendiri, tidak bisa melihat file lain di Drive Anda') +
+      pt(ic('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>'), 'Hanya Anda yang bisa membuka PDF-nya, admin tidak') +
+      '</div><button class="btn btn-primary btn-block" data-act="drive-connect">Hubungkan Google Drive</button>' +
+      '<button class="btn btn-ghost btn-block" data-act="sheet-close">Nanti saja</button></div>');
   }
 
   async function shareLocal() {
@@ -1181,11 +1331,20 @@
     'admin-back': () => goHome(),
     'reload-users': () => loadUsers(true),
 
+    'drive-connect': () => {
+      driveRequestToken().then(() => {             // jendela izin Google (langsung dari klik)
+        setDriveInfo({ email: S.me.email, folderId: '' });
+        closeSheet(); savePdf();
+      }).catch(e => toast(e.message, true));
+    },
+    'saved-open-drive': () => { closeSheet(); if (S.justSaved && S.justSaved.driveId) window.open(driveViewUrl(S.justSaved.driveId), '_blank', 'noopener'); },
+    'doc-open-drive': () => { closeSheet(); if (S.menuDoc && S.menuDoc.driveId) window.open(driveViewUrl(S.menuDoc.driveId), '_blank', 'noopener'); },
     'doc-menu': el => {
       const d = S.docs.find(x => x.id === el.dataset.id); if (!d) return;
       S.menuDoc = d;
-      openSheet(d.nama, '<p class="muted small">' + d.halaman + ' halaman · ' + fmtSize(d.ukuranKb) + ' · ' + esc(fmtDate(d.dibuat)) + '</p><div class="sheet-list">' +
-        sheetItem('doc-open', 'Buka / Unduh', IC.down) + sheetItem('doc-share', 'Bagikan', IC.share) +
+      const diDrive = d.lokasi === 'drive';
+      openSheet(d.nama, '<p class="muted small">' + d.halaman + ' halaman · ' + fmtSize(d.ukuranKb) + ' · ' + esc(fmtDate(d.dibuat)) + (diDrive ? ' · Google Drive Anda' : ' · Arsip aplikasi') + '</p><div class="sheet-list">' +
+        (diDrive ? sheetItem('doc-open-drive', 'Buka di Google Drive', icCloud(20)) + sheetItem('doc-open', 'Unduh ke HP', IC.down) : sheetItem('doc-open', 'Buka / Unduh', IC.down)) + sheetItem('doc-share', 'Bagikan', IC.share) +
         sheetItem('doc-rename', 'Ganti nama', IC.edit) + sheetItem('doc-delete', 'Hapus', IC.trash, { danger: true }) + '</div>');
     },
     'doc-open': async () => { closeSheet(); const f = await fetchDocBlob(S.menuDoc.id); if (f) downloadBlob(f.blob, f.nama); },
@@ -1198,18 +1357,36 @@
     },
     'doc-rename-save': async () => {
       const nama = $('#rename-input').value.trim(); if (!nama) return;
+      const d = S.menuDoc, diDrive = d.lokasi === 'drive';
+      const tok = diDrive ? ensureDriveToken() : null;   // langsung dari klik
       closeSheet(); busy('Menyimpan…');
-      const r = await api('doc.rename', { id: S.menuDoc.id, nama: nama });
+      if (diDrive) {
+        try {
+          await tok;
+          const g = await gfetch(DRIVE_API + '/' + encodeURIComponent(d.driveId) + '?fields=id', { method: 'PATCH', headers: { 'Content-Type': 'application/json; charset=UTF-8' }, body: JSON.stringify({ name: /\.pdf$/i.test(nama) ? nama : nama + '.pdf' }) });
+          if (!g.ok && g.status !== 404) throw new Error('Gagal mengganti nama di Google Drive (' + g.status + ').');
+        } catch (e) { idle(); toast(e.message, true); return; }
+      }
+      const r = await api('doc.rename', { id: d.id, nama: nama });
       idle(); toast(r.message, !r.success);
       if (r.success) { const i = S.docs.findIndex(x => x.id === r.data.id); if (i >= 0) S.docs[i] = r.data; renderDocs(); }
     },
     'doc-delete': () => {
-      openSheet('Hapus dokumen?', '<p class="muted">' + esc(S.menuDoc.nama) + ' akan dipindahkan ke sampah Google Drive.</p>' +
+      openSheet('Hapus dokumen?', '<p class="muted">' + esc(S.menuDoc.nama) + ' akan dipindahkan ke sampah ' + (S.menuDoc.lokasi === 'drive' ? 'Google Drive Anda.' : 'Google Drive.') + '</p>' +
         '<div class="row gap10"><button class="btn btn-ghost grow" data-act="sheet-close">Batal</button><button class="btn btn-danger grow" data-act="doc-delete-yes">Hapus</button></div>');
     },
     'doc-delete-yes': async () => {
+      const d = S.menuDoc, diDrive = d.lokasi === 'drive';
+      const tok = diDrive ? ensureDriveToken() : null;   // langsung dari klik
       closeSheet(); busy('Menghapus…');
-      const r = await api('doc.delete', { id: S.menuDoc.id });
+      if (diDrive) {
+        try {
+          await tok;
+          const g = await gfetch(DRIVE_API + '/' + encodeURIComponent(d.driveId) + '?fields=id', { method: 'PATCH', headers: { 'Content-Type': 'application/json; charset=UTF-8' }, body: JSON.stringify({ trashed: true }) });
+          if (!g.ok && g.status !== 404) throw new Error('Gagal menghapus di Google Drive (' + g.status + ').');
+        } catch (e) { idle(); toast(e.message, true); return; }
+      }
+      const r = await api('doc.delete', { id: d.id });
       idle(); toast(r.message, !r.success);
       if (r.success) { S.docs = S.docs.filter(x => x.id !== S.menuDoc.id); renderDocs(); }
     },
@@ -1310,6 +1487,7 @@
   }
 
   function doLogout() {
+    DRV.token = ''; DRV.exp = 0; DRV.client = null;   // token Drive hanya di memori; izin Google tetap (tidak diminta ulang)
     setToken(''); S.me = null; S.docs = []; S.pages = []; S.lastPdf = null;
     localStorage.removeItem(LS_ME); localStorage.removeItem(LS_DOCS);
     if (window.google && google.accounts) google.accounts.id.disableAutoSelect();

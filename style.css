@@ -339,3 +339,24 @@ h1, h2, p { margin: 0; }
 .ktp-frame .kc { border-color: var(--hl); }
 .count { background: var(--gold); color: var(--navy); }
 .app-footer { color: var(--muted); }
+
+/* ============================================================
+   v3.2 · SIMPAN KE GOOGLE DRIVE PENGGUNA
+   ============================================================ */
+.drive-row { align-items: center; gap: 12px; }
+.drive-ico { width: 40px; height: 40px; border-radius: 12px; background: var(--accent-soft); color: var(--navy); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.drive-ok { flex-shrink: 0; font-size: 11px; font-weight: 700; color: #166534; background: #DCFCE7; padding: 4px 8px; border-radius: 999px; }
+#drive-path { color: var(--text2); margin-top: 2px; }
+.drive-banner { display: flex; gap: 10px; align-items: center; margin-top: 16px; background: var(--accent-soft); border: 1px solid #C7D7EA; border-radius: 14px; padding: 12px 14px; font-size: 12px; line-height: 1.4; }
+.drive-banner .drive-ico { width: auto; height: auto; background: transparent; }
+.doc-tag.drive { display: inline-flex; align-items: center; gap: 3px; }
+.doc-tag.arsip { background: var(--bg); color: var(--muted); }
+.drive-intro { display: flex; flex-direction: column; gap: 14px; }
+.drive-intro .big-ico { width: 64px; height: 64px; border-radius: 32px; border: 4px solid var(--gold); color: var(--navy); display: flex; align-items: center; justify-content: center; margin: 0 auto; box-sizing: border-box; }
+.drive-intro p { margin: 0; text-align: center; color: var(--text2); line-height: 1.5; font-size: 14px; }
+.drive-points { display: flex; flex-direction: column; gap: 10px; background: var(--bg); border-radius: 14px; padding: 14px; }
+.drive-points div { display: flex; gap: 10px; font-size: 13px; color: var(--text2); line-height: 1.4; }
+.drive-points svg { flex-shrink: 0; color: var(--navy); }
+.saved-card { display: flex; align-items: center; gap: 12px; background: var(--bg); border-radius: 14px; padding: 12px 14px; margin-bottom: 14px; }
+.saved-card .doc-bar { height: 40px; }
+.btn-block + .row { margin-top: 10px; }
