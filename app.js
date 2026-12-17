@@ -148,7 +148,7 @@
     if (!$('#sheet').classList.contains('hidden')) { closeSheet(); }
     else if (!$('#busy').classList.contains('hidden')) { /* sedang proses: abaikan */ }
     else {
-      const back = { camera: 'cam-close', crop: 'crop-back', filter: 'filter-back', save: 'save-back', admin: 'admin-back', 'sign-pad': 'sign-pad-back', 'sign-place': 'sign-place-done', merge: 'merge-back' }[S.screen];
+      const back = { camera: 'cam-close', crop: 'crop-back', filter: 'filter-back', save: 'save-back', admin: 'admin-back', 'sign-pad': 'sign-pad-back', 'sign-place': 'sign-place-done', merge: 'merge-back', 'sig-cam': 'sigcam-close', 'sig-result': 'sigres-back' }[S.screen];
       if (back) ACT[back]();
     }
     if (['home', 'login', 'loading'].indexOf(S.screen) === -1 && !S.histPushed) { history.pushState({ sd: 1 }, ''); S.histPushed = true; }
@@ -1628,7 +1628,7 @@
   }
   function renderSavedSigs() {
     const list = ttdList();
-    $('#sign-saved').innerHTML = list.map(t => '<button class="sig-item" data-act="sign-pick" data-id="' + esc(t.id) + '" aria-pressed="' + (SIG.sel === t.id && !SIG.dirty) + '" aria-label="Pilih tanda tangan tersimpan"><img src="' + t.data + '" alt=""><span class="sig-del" data-act="sign-del" data-id="' + esc(t.id) + '" role="button" aria-label="Hapus tanda tangan ini">×</span></button>').join('') ||
+    $('#sign-saved').innerHTML = list.map(t => '<button class="sig-item' + (t.src === 'foto' ? ' foto' : '') + '" data-act="sign-pick" data-id="' + esc(t.id) + '" aria-pressed="' + (SIG.sel === t.id && !SIG.dirty) + '" aria-label="Pilih tanda tangan tersimpan"><img src="' + t.data + '" alt="">' + (t.src === 'foto' ? '<span class="sig-foto">FOTO</span>' : '') + '<span class="sig-del" data-act="sign-del" data-id="' + esc(t.id) + '" role="button" aria-label="Hapus tanda tangan ini">×</span></button>').join('') ||
       '<p class="muted small">Belum ada. Tanda tangan yang Anda buat akan tersimpan di sini.</p>';
   }
   function sigPos(e) { const r = $('#sign-canvas').getBoundingClientRect(); return { x: (e.clientX - r.left) * SIG.dpr, y: (e.clientY - r.top) * SIG.dpr }; }
@@ -1927,6 +1927,243 @@
     'merge-chip': el => { S.mergeFolder = el.dataset.f; renderMerge(); },
     'merge-pick': el => { const id = el.dataset.id, i = S.mergeSel.indexOf(id); if (i >= 0) S.mergeSel.splice(i, 1); else S.mergeSel.push(id); renderMerge(); },
     'merge-go': () => mergeGo()
+  });
+
+  // ============================================================
+  // v3.4 · SCAN TANDA TANGAN — foto kertas → PNG transparan (diproses di HP)
+  // ============================================================
+  const SCAN = { stream: null, track: null, torch: false, prep: null, out: null, ink: 'navy', clean: 50, thick: 2, raf: 0, from: 'camera' };
+  const SCAN_INK = { navy: [11, 59, 111], hitam: [15, 23, 42] };
+
+  function sigTab(t) {
+    $$('.sign-tabs [data-tab]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tab === t)));
+    $('#sign-draw-pane').classList.toggle('hidden', t !== 'draw');
+    $('#sign-photo-pane').classList.toggle('hidden', t !== 'foto');
+    if (t === 'draw' && $('#sign-canvas').width <= 1) { setupSignCanvas(); renderSavedSigs(); }
+  }
+  async function sigCamOpen() {
+    show('sig-cam');
+    const hint = $('#sigcam-hint'); hint.classList.add('hidden');
+    $('#sigcam-torch').classList.add('hidden'); $('#sigcam-torch-sp').classList.remove('hidden');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { hint.textContent = 'Browser tidak mendukung kamera. Pakai tombol galeri.'; hint.classList.remove('hidden'); return; }
+    try {
+      SCAN.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } } });
+      if (S.screen !== 'sig-cam') { sigCamStop(); return; }
+      const v = $('#sigcam-video'); v.srcObject = SCAN.stream; await v.play().catch(() => {});
+      SCAN.track = SCAN.stream.getVideoTracks()[0];
+      const caps = SCAN.track.getCapabilities ? SCAN.track.getCapabilities() : {};
+      if (caps.focusMode && caps.focusMode.indexOf('continuous') !== -1) SCAN.track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+      SCAN.torch = false; $('#sigcam-torch').setAttribute('aria-pressed', 'false');
+      $('#sigcam-torch').classList.toggle('hidden', !caps.torch); $('#sigcam-torch-sp').classList.toggle('hidden', !!caps.torch);
+    } catch (e) {
+      hint.textContent = 'Kamera tidak bisa dibuka. Izinkan akses kamera, atau pakai galeri.'; hint.classList.remove('hidden');
+    }
+  }
+  function sigCamStop() {
+    if (SCAN.stream) SCAN.stream.getTracks().forEach(t => t.stop());
+    SCAN.stream = null; SCAN.track = null;
+    const v = $('#sigcam-video'); if (v) v.srcObject = null;
+  }
+  /** Ambil isi bingkai dari video (object-fit: cover). */
+  function sigCamGrab() {
+    const v = $('#sigcam-video');
+    if (!v.videoWidth) return null;
+    const vf = $('#sigcam-vf').getBoundingClientRect(), fr = $('#sigcam-frame').getBoundingClientRect();
+    const s = Math.max(vf.width / v.videoWidth, vf.height / v.videoHeight);
+    const ox = (vf.width - v.videoWidth * s) / 2, oy = (vf.height - v.videoHeight * s) / 2;
+    let x = (fr.left - vf.left - ox) / s, y = (fr.top - vf.top - oy) / s, w = fr.width / s, h = fr.height / s;
+    x = Math.max(0, x); y = Math.max(0, y); w = Math.min(v.videoWidth - x, w); h = Math.min(v.videoHeight - y, h);
+    const c = newCanvas(w, h); c.getContext('2d').drawImage(v, x, y, w, h, 0, 0, c.width, c.height);
+    return c;
+  }
+
+  /** Siapkan data: abu-abu → ratakan cahaya (hapus bayangan) → tingkat gelap tinta. */
+  function sigPrep(src) {
+    const c = downscale(src, 1600), w = c.width, h = c.height;
+    const px = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data, n = w * h;
+    const g = new Float32Array(n);
+    for (let i = 0, j = 0; i < n; i++, j += 4) g[i] = 0.299 * px[j] + 0.587 * px[j + 1] + 0.114 * px[j + 2];
+    // perkiraan warna kertas: nilai paling terang per blok, lalu dihaluskan
+    const B = Math.max(8, Math.round(Math.max(w, h) / 40)), bw = Math.ceil(w / B), bh = Math.ceil(h / B);
+    let bg = new Float32Array(bw * bh);
+    for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) {
+      const hist = new Uint32Array(64); let cnt = 0;
+      for (let y = by * B; y < Math.min(h, by * B + B); y++) for (let x = bx * B; x < Math.min(w, bx * B + B); x++) { hist[g[y * w + x] >> 2]++; cnt++; }
+      let acc = 0, k = 63; const lim = cnt * 0.1;           // persentil 90 (abaikan tinta & kilap)
+      for (; k > 0; k--) { acc += hist[k]; if (acc >= lim) break; }
+      bg[by * bw + bx] = k * 4 + 2;
+    }
+    for (let pass = 0; pass < 2; pass++) {
+      const t = new Float32Array(bw * bh);
+      for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
+        let s2 = 0, m = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const yy = y + dy, xx = x + dx; if (yy >= 0 && yy < bh && xx >= 0 && xx < bw) { s2 += bg[yy * bw + xx]; m++; } }
+        t[y * bw + x] = Math.max(bg[y * bw + x], s2 / m);
+      }
+      bg = t;
+    }
+    const dark = new Uint8Array(n), bgPx = new Float32Array(n);
+    for (let y = 0; y < h; y++) {
+      const fy = Math.min(bh - 1, Math.max(0, (y + 0.5) / B - 0.5)), y0 = Math.floor(fy), y1 = Math.min(bh - 1, y0 + 1), ty = fy - y0;
+      for (let x = 0; x < w; x++) {
+        const fx = Math.min(bw - 1, Math.max(0, (x + 0.5) / B - 0.5)), x0 = Math.floor(fx), x1 = Math.min(bw - 1, x0 + 1), tx = fx - x0;
+        const b = (bg[y0 * bw + x0] * (1 - tx) + bg[y0 * bw + x1] * tx) * (1 - ty) + (bg[y1 * bw + x0] * (1 - tx) + bg[y1 * bw + x1] * tx) * ty;
+        const i = y * w + x, bb = Math.max(40, b);
+        bgPx[i] = bb;
+        dark[i] = Math.max(0, Math.min(255, Math.round(255 - g[i] / bb * 255)));
+      }
+    }
+    // Otsu: batas antara kertas dan tinta
+    const hist = new Uint32Array(256); for (let i = 0; i < n; i++) hist[dark[i]]++;
+    let sum = 0; for (let i = 0; i < 256; i++) sum += i * hist[i];
+    let sB = 0, wB = 0, best = 0, T = 60;
+    for (let t = 0; t < 256; t++) {
+      wB += hist[t]; if (!wB) continue; const wF = n - wB; if (!wF) break;
+      sB += t * hist[t]; const mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) * (mB - mF);
+      if (v > best) { best = v; T = t; }
+    }
+    return { w: w, h: h, px: px, dark: dark, bgPx: bgPx, T: Math.max(28, Math.min(150, T)) };
+  }
+
+  /** Buat PNG transparan dari data siap pakai sesuai pengaturan. */
+  function sigRender() {
+    const P = SCAN.prep; if (!P) return;
+    const w = P.w, h = P.h, n = w * h, d = P.dark;
+    const center = P.T * (0.55 + 0.9 * SCAN.clean / 100), lo = center * 0.7, hi = center * 1.3 + 6;
+    let a = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const v = (d[i] - lo) / (hi - lo); a[i] = v <= 0 ? 0 : v >= 1 ? 1 : v; }
+    // buang bintik kecil (komponen terhubung)
+    const lab = new Int32Array(n), stack = new Int32Array(n), minArea = Math.max(6, Math.round(n * (0.00002 + SCAN.clean * 0.000002)));
+    let L = 0;
+    for (let s0 = 0; s0 < n; s0++) {
+      if (a[s0] < 0.5 || lab[s0]) continue;
+      L++; let sp = 0, top = 0; stack[top++] = s0; lab[s0] = L; const mem = [];
+      while (top) {
+        const p = stack[--top]; mem.push(p); sp++;
+        const x = p % w, y = (p - x) / w;
+        if (x > 0 && !lab[p - 1] && a[p - 1] >= 0.5) { lab[p - 1] = L; stack[top++] = p - 1; }
+        if (x < w - 1 && !lab[p + 1] && a[p + 1] >= 0.5) { lab[p + 1] = L; stack[top++] = p + 1; }
+        if (y > 0 && !lab[p - w] && a[p - w] >= 0.5) { lab[p - w] = L; stack[top++] = p - w; }
+        if (y < h - 1 && !lab[p + w] && a[p + w] >= 0.5) { lab[p + w] = L; stack[top++] = p + w; }
+      }
+      if (sp < minArea) for (const p of mem) { a[p] = 0; lab[p] = -1; }
+    }
+    // tepi halus hanya dipertahankan bila menempel ke goresan yang dipakai
+    for (let i = 0; i < n; i++) if (a[i] > 0 && a[i] < 0.5) {
+      const x = i % w; let ok = false;
+      if (x > 0 && lab[i - 1] > 0) ok = true; else if (x < w - 1 && lab[i + 1] > 0) ok = true; else if (i >= w && lab[i - w] > 0) ok = true; else if (i + w < n && lab[i + w] > 0) ok = true;
+      if (!ok) a[i] = 0;
+    }
+    // ketebalan
+    if (SCAN.thick === 1) for (let i = 0; i < n; i++) a[i] = a[i] * a[i];
+    for (let k = 2; k < SCAN.thick; k++) {
+      const t = new Float32Array(n);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        let m = 0;
+        for (let dy = -1; dy <= 1; dy++) { const yy = y + dy; if (yy < 0 || yy >= h) continue; for (let dx = -1; dx <= 1; dx++) { const xx = x + dx; if (xx >= 0 && xx < w && a[yy * w + xx] > m) m = a[yy * w + xx]; } }
+        t[y * w + x] = m;
+      }
+      a = t;
+    }
+    // batas tanda tangan
+    let x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (a[y * w + x] > 0.15) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    if (x1 < 0) { SCAN.out = null; return; }
+    // warna tinta
+    let col = SCAN_INK[SCAN.ink];
+    if (!col) {
+      let r = 0, gg = 0, b = 0, m = 0;
+      for (let i = 0; i < n; i++) if (a[i] > 0.9) { const j = i * 4, k = 255 / P.bgPx[i]; r += Math.min(255, P.px[j] * k); gg += Math.min(255, P.px[j + 1] * k); b += Math.min(255, P.px[j + 2] * k); m++; }
+      col = m ? [r / m, gg / m, b / m].map(v => Math.round(v * 0.8)) : SCAN_INK.navy;  // sedikit dipekatkan
+    }
+    const pad = Math.round(Math.max(6, (x1 - x0) * 0.03));
+    x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(w - 1, x1 + pad); y1 = Math.min(h - 1, y1 + pad);
+    const cw = x1 - x0 + 1, ch = y1 - y0 + 1, full = newCanvas(cw, ch), fx = full.getContext('2d'), img = fx.createImageData(cw, ch), o = img.data;
+    for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+      const i = (y + y0) * w + (x + x0), j = (y * cw + x) * 4;
+      o[j] = col[0]; o[j + 1] = col[1]; o[j + 2] = col[2]; o[j + 3] = Math.round(a[i] * 255);
+    }
+    fx.putImageData(img, 0, 0);
+    const sc = Math.min(1, 900 / cw), out = newCanvas(cw * sc, ch * sc), ox = out.getContext('2d');
+    ox.imageSmoothingQuality = 'high'; ox.drawImage(full, 0, 0, out.width, out.height);
+    SCAN.out = out;
+  }
+  function sigShowResult() {
+    sigRender();
+    if (!SCAN.out) { $('#sigres-img').removeAttribute('src'); $('#sigres-size').textContent = 'Tanda tangan tidak terdeteksi'; return; }
+    $('#sigres-img').src = SCAN.out.toDataURL('image/png');
+    $('#sigres-size').textContent = SCAN.out.width + ' × ' + SCAN.out.height + ' px';
+  }
+  function sigQueueRender() { cancelAnimationFrame(SCAN.raf); SCAN.raf = requestAnimationFrame(() => sigShowResult()); }
+  async function sigProcess(src, from) {
+    SCAN.from = from;
+    busy('Menghapus latar belakang…');
+    await sleep(30);
+    try { SCAN.prep = sigPrep(src); } catch (e) { idle(); toast('Foto tidak bisa diproses.', true); return; }
+    idle();
+    show('sig-result');
+    $$('#sigres-ink [data-ink]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.ink === SCAN.ink)));
+    $('#sigres-clean').value = SCAN.clean; $('#sigres-thick').value = SCAN.thick;
+    sigShowResult();
+    if (!SCAN.out) toast('Tanda tangan tidak terlihat. Coba foto ulang dengan cahaya lebih terang.', true);
+  }
+  function sigBackToPad() {
+    show('sign-pad');
+    sigTab('foto'); renderSavedSigs();
+  }
+
+  Object.assign(ACT, {
+    'sign-tab': el => sigTab(el.dataset.tab),
+    'sigcam-open': () => sigCamOpen(),
+    'sigcam-close': () => { sigCamStop(); sigBackToPad(); },
+    'sigcam-torch': () => {
+      if (!SCAN.track) return; SCAN.torch = !SCAN.torch;
+      SCAN.track.applyConstraints({ advanced: [{ torch: SCAN.torch }] }).catch(() => {});
+      $('#sigcam-torch').setAttribute('aria-pressed', String(SCAN.torch));
+    },
+    'sigcam-shot': () => {
+      const c = sigCamGrab();
+      if (!c) { toast('Kamera belum siap.', true); return; }
+      const f = $('#sigcam-flash'); f.classList.add('on'); setTimeout(() => f.classList.remove('on'), 60);
+      sigCamStop();
+      sigProcess(c, 'camera');
+    },
+    'sigres-back': () => sigBackToPad(),
+    'sigres-retake': () => { SCAN.prep = null; SCAN.out = null; sigCamOpen(); },
+    'sigres-ink': el => { SCAN.ink = el.dataset.ink; $$('#sigres-ink [data-ink]').forEach(b => b.setAttribute('aria-pressed', String(b === el))); sigQueueRender(); },
+    'sigres-download': () => {
+      if (!SCAN.out) { toast('Belum ada tanda tangan.', true); return; }
+      SCAN.out.toBlob(b => {
+        if (!b) return;
+        const d = new Date(), p2 = v => String(v).padStart(2, '0');
+        const a = document.createElement('a'); a.href = URL.createObjectURL(b);
+        a.download = 'TandaTangan_' + d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()) + '_' + p2(d.getHours()) + p2(d.getMinutes()) + '.png';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        toast('PNG tersimpan di folder Unduhan.');
+      }, 'image/png');
+    },
+    'sigres-use': () => {
+      if (!SCAN.out) { toast('Belum ada tanda tangan.', true); return; }
+      const sig = { id: uid(), data: SCAN.out.toDataURL('image/png'), ar: SCAN.out.width / SCAN.out.height, src: 'foto' };
+      const list = ttdList(); list.unshift(sig);
+      if (!ttdSimpan(list)) return;
+      SCAN.prep = null; SCAN.out = null;
+      SIG.sel = sig.id; SIG.dirty = false;
+      if (!S.pages[S.signPage]) { sigBackToPad(); toast('Tanda tangan tersimpan.'); return; }
+      useSig();
+    }
+  });
+  document.addEventListener('change', e => {
+    if (e.target.dataset.change !== 'sig-gallery') return;
+    const f = e.target.files && e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    sigCamStop();
+    blobToCanvas(f).then(c => sigProcess(c, 'gallery')).catch(() => toast('Foto tidak bisa dibuka.', true));
+  });
+  document.addEventListener('input', e => {
+    const k = e.target.dataset.sinput; if (!k) return;
+    SCAN[k] = +e.target.value; sigQueueRender();
   });
 
   document.addEventListener('click', e => {
