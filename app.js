@@ -1,0 +1,1155 @@
+/* ============================================================
+   SCAN DOKUMEN — logika aplikasi (frontend GitHub Pages)
+   Alur: Login Google → Beranda → Kamera → Crop → Filter → Simpan PDF
+   Backend: Google Apps Script (REST JSON), URL di config.js
+   ============================================================ */
+(function () {
+  'use strict';
+
+  const CFG = window.APP_CONFIG || {};
+  const OPENCV_URL = 'https://docs.opencv.org/4.10.0/opencv.js';
+  const TESSERACT_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+  const LS_TOKEN = 'sd_token';
+  const LS_AUTO = 'sd_auto';
+  const LS_PREF = 'sd_pref';
+  const MAX_SRC = 2600;          // sisi terpanjang foto yang disimpan (px)
+  const MAX_DOC = 2200;          // sisi terpanjang hasil luruskan dokumen
+  const MAX_KTP = 1400;          // lebar hasil luruskan KTP/kartu
+  const KTP_RATIO = 85.6 / 54;
+  const PAPER = { A4: [210, 297], F4: [215, 330], Letter: [215.9, 279.4] };
+  const QUALITY = { standar: { max: 1600, q: 0.7 }, tinggi: { max: 2400, q: 0.86 } };
+  const FILTERS = [
+    { id: 'asli', label: 'Asli' },
+    { id: 'ajaib', label: 'Ajaib' },
+    { id: 'hp', label: 'Hitam-Putih' },
+    { id: 'abu', label: 'Abu-abu' },
+    { id: 'hemat', label: 'Hemat Tinta' }
+  ];
+
+  const pref = readJSON(LS_PREF, {});
+  const S = {
+    token: localStorage.getItem(LS_TOKEN) || '',
+    me: null, clientId: '', maksUploadMb: 30,
+    docs: [], docQuery: '', users: [], userFilter: 'menunggu',
+    mode: 'dokumen', autoCapture: localStorage.getItem(LS_AUTO) !== '0',
+    pages: [], cur: null, queue: [],
+    filterId: pref.filterId || 'ajaib', brightness: 0,
+    paper: pref.paper || 'A4', quality: pref.quality || 'standar', ocr: !!pref.ocr,
+    screen: 'loading', histPushed: false, lastPdf: null
+  };
+
+  const $ = (s, r) => (r || document).querySelector(s);
+  const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+
+  // ============================================================
+  // UTILITAS
+  // ============================================================
+  function readJSON(k, def) { try { return JSON.parse(localStorage.getItem(k)) || def; } catch (e) { return def; } }
+  function savePref() { localStorage.setItem(LS_PREF, JSON.stringify({ filterId: S.filterId, paper: S.paper, quality: S.quality, ocr: S.ocr })); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+  function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+  function nextFrame() { return new Promise(r => requestAnimationFrame(() => setTimeout(r, 0))); }
+  function newCanvas(w, h) { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; }
+  function ctx2d(c) { return c.getContext('2d', { willReadFrequently: true }); }
+  function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+  function pad(n) { return String(n).padStart(2, '0'); }
+  function defaultName() { const d = new Date(); return 'Scan_' + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + '_' + pad(d.getHours()) + pad(d.getMinutes()); }
+  function fmtDate(iso) {
+    const d = new Date(iso); if (isNaN(d)) return '';
+    return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) + ' ' + pad(d.getHours()) + '.' + pad(d.getMinutes());
+  }
+  function fmtSize(kb) { return kb >= 1024 ? (kb / 1024).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(kb)) + ' KB'; }
+
+  function downscale(src, maxSide) {
+    const s = Math.min(1, maxSide / Math.max(src.width, src.height));
+    if (s >= 1 && src instanceof HTMLCanvasElement) return src;
+    const c = newCanvas(src.width * s, src.height * s);
+    const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, c.width, c.height);
+    return c;
+  }
+  function canvasToBlob(c, type, q) { return new Promise(r => c.toBlob(r, type || 'image/jpeg', q || 0.92)); }
+  async function blobToCanvas(blob) {
+    const url = URL.createObjectURL(blob);
+    try {
+      const img = await loadImage(url);
+      const c = newCanvas(img.naturalWidth, img.naturalHeight); c.getContext('2d').drawImage(img, 0, 0);
+      return c;
+    } finally { URL.revokeObjectURL(url); }
+  }
+  function loadImage(src) {
+    return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('Gambar tidak bisa dibuka.')); i.src = src; });
+  }
+  function abToBase64(buf) {
+    const bytes = new Uint8Array(buf); let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }
+  function base64ToBlob(b64, type) {
+    const bin = atob(b64); const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return new Blob([arr], { type: type });
+  }
+  function loadScript(src) {
+    return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.async = true; s.onload = res; s.onerror = () => rej(new Error('Gagal memuat ' + src)); document.head.appendChild(s); });
+  }
+
+  // ---------- toast, busy, sheet ----------
+  let toastT = null;
+  function toast(msg, bad) {
+    const t = $('#toast'); t.textContent = msg; t.classList.toggle('bad', !!bad); t.classList.remove('hidden');
+    clearTimeout(toastT); toastT = setTimeout(() => t.classList.add('hidden'), bad ? 4500 : 2600);
+  }
+  function busy(text, pct) {
+    $('#busy').classList.remove('hidden'); $('#busy-text').textContent = text || 'Memproses…';
+    const bar = $('#busy-bar'); bar.parentElement.classList.toggle('hidden', pct == null); bar.style.width = (pct || 0) + '%';
+  }
+  function idle() { $('#busy').classList.add('hidden'); }
+
+  function openSheet(title, bodyHtml) {
+    $('#sheet-title').textContent = title; $('#sheet-body').innerHTML = bodyHtml;
+    $('#sheet').classList.remove('hidden'); $('#sheet-backdrop').classList.remove('hidden');
+  }
+  function closeSheet() { $('#sheet').classList.add('hidden'); $('#sheet-backdrop').classList.add('hidden'); }
+  function sheetItem(act, label, icon, extra) {
+    return '<button class="sheet-item ' + (extra && extra.danger ? 'danger' : '') + '" data-act="' + act + '"' + (extra && extra.attrs ? ' ' + extra.attrs : '') + (extra && extra.disabled ? ' disabled' : '') + '>' + (icon || '') + '<span>' + esc(label) + '</span></button>';
+  }
+  const IC = {
+    down: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>',
+    share: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>',
+    edit: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
+    trash: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>',
+    left: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>',
+    right: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>',
+    crop: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2v14a2 2 0 0 0 2 2h14M18 22V8a2 2 0 0 0-2-2H2"/></svg>'
+  };
+
+  // ============================================================
+  // NAVIGASI LAYAR + TOMBOL KEMBALI HP
+  // ============================================================
+  function show(name) {
+    const prev = S.screen;
+    if (prev === 'camera' && name !== 'camera') stopCamera();
+    $$('.screen').forEach(s => s.classList.remove('active'));
+    $('#scr-' + name).classList.add('active');
+    S.screen = name;
+    window.scrollTo(0, 0);
+    if (name !== 'home' && name !== 'login' && name !== 'loading' && !S.histPushed) {
+      history.pushState({ sd: 1 }, ''); S.histPushed = true;
+    }
+  }
+  window.addEventListener('popstate', () => {
+    S.histPushed = false;
+    if (!$('#sheet').classList.contains('hidden')) { closeSheet(); }
+    else if (!$('#busy').classList.contains('hidden')) { /* sedang proses: abaikan */ }
+    else {
+      const back = { camera: 'cam-close', crop: 'crop-back', filter: 'filter-back', save: 'save-back', admin: 'admin-back' }[S.screen];
+      if (back) ACT[back]();
+    }
+    if (['home', 'login', 'loading'].indexOf(S.screen) === -1 && !S.histPushed) { history.pushState({ sd: 1 }, ''); S.histPushed = true; }
+  });
+  window.addEventListener('beforeunload', e => { if (S.pages.length) { e.preventDefault(); e.returnValue = ''; } });
+
+  // ============================================================
+  // API
+  // ============================================================
+  async function api(action, data) {
+    let res;
+    try {
+      const r = await fetch(CFG.GAS_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: action, token: S.token, data: data || {} })
+      });
+      res = await r.json();
+    } catch (e) {
+      return { success: false, message: 'Tidak bisa terhubung ke server. Periksa internet Anda.' };
+    }
+    if (!res.success && res.code === 'AUTH' && action !== 'auth.google') {
+      setToken(''); S.me = null; showLogin('default'); toast(res.message, true);
+    }
+    return res;
+  }
+  function setToken(t) { S.token = t; if (t) localStorage.setItem(LS_TOKEN, t); else localStorage.removeItem(LS_TOKEN); }
+
+  // ============================================================
+  // LOGIN
+  // ============================================================
+  async function boot() {
+    if (!CFG.GAS_URL || /GANTI|XXXX/.test(CFG.GAS_URL)) {
+      showLogin('default'); loginError('Konfigurasi belum lengkap: isi GAS_URL di config.js dengan URL Web App Apps Script.');
+      return;
+    }
+    try {
+      const r = await fetch(CFG.GAS_URL + '?action=auth.config');
+      const j = await r.json();
+      if (j.success) { S.clientId = j.data.googleClientId || ''; S.maksUploadMb = j.data.maksUploadMb || 30; }
+    } catch (e) { /* ditangani di bawah */ }
+
+    if (S.token) {
+      const r = await api('auth.me', {});
+      if (r.success) { enterHome(r.data); return; }
+    }
+    showLogin('default');
+  }
+
+  function loginError(msg) { const e = $('#login-error'); e.textContent = msg || ''; e.classList.toggle('hidden', !msg); }
+
+  function showLogin(state) {
+    show('login');
+    $('#login-state-default').classList.toggle('hidden', state !== 'default');
+    $('#login-state-wait').classList.toggle('hidden', state !== 'wait');
+    $('#login-state-rejected').classList.toggle('hidden', state !== 'rejected');
+    loginError('');
+    initGoogle();
+  }
+
+  let gisReady = false;
+  async function initGoogle() {
+    if (!S.clientId) {
+      if (CFG.GAS_URL && !/GANTI|XXXX/.test(CFG.GAS_URL)) loginError('Login Google belum disiapkan admin (GOOGLE_CLIENT_ID kosong) atau server tidak bisa dihubungi.');
+      return;
+    }
+    for (let i = 0; i < 100 && !(window.google && google.accounts && google.accounts.id); i++) await sleep(100);
+    if (!(window.google && google.accounts && google.accounts.id)) { loginError('Layanan login Google tidak termuat. Periksa internet lalu muat ulang halaman.'); return; }
+    if (!gisReady) {
+      google.accounts.id.initialize({ client_id: S.clientId, callback: onGoogleCredential, ux_mode: 'popup', auto_select: false, itp_support: true });
+      gisReady = true;
+    }
+    const w = Math.min(320, Math.max(220, $('.login-box').clientWidth - 8));
+    ['#g-btn', '#g-btn-2'].forEach(sel => {
+      const el = $(sel); el.innerHTML = '';
+      if (el.offsetParent !== null) google.accounts.id.renderButton(el, { theme: 'outline', size: 'large', shape: 'pill', text: 'continue_with', width: w, locale: 'id' });
+    });
+  }
+
+  async function onGoogleCredential(resp) {
+    busy('Memeriksa akun…');
+    const r = await api('auth.google', { credential: resp.credential });
+    idle();
+    if (!r.success) { loginError(r.message); return; }
+    const d = r.data;
+    if (d.status === 'aktif') { setToken(d.token); enterHome({ me: d.me }); return; }
+    if (d.status === 'menunggu') { showLogin('wait'); $('#wait-email').textContent = d.me.email; return; }
+    showLogin('rejected');
+    $('#rej-title').textContent = d.status === 'ditolak' ? 'Pendaftaran tidak disetujui' : 'Akun dinonaktifkan';
+    $('#rej-text').textContent = 'Akun ' + d.me.email + ' tidak bisa masuk. Hubungi admin bila ada pertanyaan.';
+  }
+
+  // ============================================================
+  // BERANDA & DOKUMEN
+  // ============================================================
+  function enterHome(data) {
+    S.me = data.me;
+    $('#me-nama').textContent = S.me.nama || S.me.email;
+    const foto = $('#me-foto'); if (S.me.foto) foto.src = S.me.foto; else foto.removeAttribute('src');
+    $('#btn-admin').classList.toggle('hidden', S.me.peran !== 'admin');
+    setAdminBadge(data.menunggu || 0);
+    goHome();
+    loadDocs();
+  }
+  function setAdminBadge(n) { const b = $('#admin-badge'); b.textContent = n; b.classList.toggle('hidden', !n); }
+  function goHome() { show('home'); updateDraftBanner(); }
+  function updateDraftBanner() {
+    $('#draft-banner').classList.toggle('hidden', !S.pages.length);
+    $('#draft-count').textContent = S.pages.length;
+  }
+
+  async function loadDocs() {
+    $('#doc-list').innerHTML = '<div class="empty"><div class="spinner" style="margin:0 auto"></div></div>';
+    const r = await api('doc.list', {});
+    if (!r.success) { $('#doc-list').innerHTML = '<div class="empty">' + esc(r.message) + '</div>'; return; }
+    S.docs = r.data || [];
+    renderDocs();
+    if (S.me && S.me.peran === 'admin') api('auth.me', {}).then(m => { if (m.success) setAdminBadge(m.data.menunggu || 0); });
+  }
+
+  function renderDocs() {
+    const q = S.docQuery.trim().toLowerCase();
+    const list = S.docs.filter(d => !q || d.nama.toLowerCase().indexOf(q) !== -1);
+    if (!list.length) {
+      $('#doc-list').innerHTML = '<div class="empty">' + (S.docs.length ? 'Tidak ada dokumen yang cocok.' : 'Belum ada dokumen.<br>Ketuk <b>Scan Baru</b> untuk mulai.') + '</div>';
+      return;
+    }
+    $('#doc-list').innerHTML = list.map(d =>
+      '<button class="doc-item" data-act="doc-menu" data-id="' + esc(d.id) + '">' +
+        '<span class="doc-ico" aria-hidden="true">PDF</span>' +
+        '<span class="doc-meta"><span class="doc-name" style="display:block">' + esc(d.nama) + '</span>' +
+        '<span class="doc-sub" style="display:block">' + d.halaman + ' hlm · ' + fmtSize(d.ukuranKb) + ' · ' + esc(fmtDate(d.dibuat)) + (d.ocr ? '<span class="tag">OCR</span>' : '') + '</span></span>' +
+      '</button>'
+    ).join('');
+  }
+
+  async function fetchDocBlob(id) {
+    busy('Mengambil dokumen…');
+    const r = await api('doc.get', { id: id });
+    idle();
+    if (!r.success) { toast(r.message, true); return null; }
+    return { blob: base64ToBlob(r.data.base64, 'application/pdf'), nama: r.data.nama };
+  }
+
+  function downloadBlob(blob, nama) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = nama; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+  async function shareBlob(blob, nama) {
+    const file = new File([blob], nama, { type: 'application/pdf' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: nama }); return; }
+      catch (e) { if (e && e.name === 'AbortError') return; }
+    }
+    downloadBlob(blob, nama); toast('PDF diunduh ke HP.');
+  }
+
+  // ============================================================
+  // OPENCV (deteksi tepi) — dimuat saat dibutuhkan
+  // ============================================================
+  let cvPromise = null, cvReady = false;
+  function loadOpenCV() {
+    if (cvPromise) return cvPromise;
+    cvPromise = new Promise(res => {
+      let done = false;
+      const finish = ok => { if (!done) { done = true; cvReady = ok; res(ok); } };
+      const check = () => window.cv && window.cv.Mat && window.cv.imread;
+      const s = document.createElement('script'); s.src = OPENCV_URL; s.async = true;
+      s.onload = () => {
+        const c = window.cv;
+        if (!c) return finish(false);
+        if (check()) return finish(true);
+        if (typeof Promise !== 'undefined' && c instanceof Promise) { c.then(m => { window.cv = m; finish(!!check()); }); return; }
+        c.onRuntimeInitialized = () => finish(!!check());
+      };
+      s.onerror = () => finish(false);
+      document.head.appendChild(s);
+      let n = 0; const poll = setInterval(() => { n++; if (check()) { clearInterval(poll); finish(true); } else if (n > 90 || done) { clearInterval(poll); if (!done) finish(false); } }, 500);
+    });
+    return cvPromise;
+  }
+
+  function orderPts(pts) {
+    const bySum = pts.slice().sort((a, b) => (a.x + a.y) - (b.x + b.y));
+    const byDiff = pts.slice().sort((a, b) => (a.x - a.y) - (b.x - b.y));
+    return [bySum[0], byDiff[3], bySum[3], byDiff[0]].map(p => ({ x: p.x, y: p.y }));   // tl, tr, br, bl
+  }
+
+  /** Cari 4 sudut dokumen pada canvas kecil. Hasil dalam koordinat canvas itu, atau null. */
+  function detectQuad(canvas) {
+    if (!cvReady) return null;
+    const cv = window.cv;
+    let src, gray, edges, kernel, contours, hier;
+    try {
+      src = cv.imread(canvas); gray = new cv.Mat(); edges = new cv.Mat();
+      cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
+      cv.GaussianBlur(gray, gray, new cv.Size(5, 5), 0);
+      cv.Canny(gray, edges, 40, 120);
+      kernel = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(3, 3));
+      cv.dilate(edges, edges, kernel);
+      contours = new cv.MatVector(); hier = new cv.Mat();
+      cv.findContours(edges, contours, hier, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
+      const minArea = canvas.width * canvas.height * 0.12;
+      let best = null, bestArea = 0;
+      for (let i = 0; i < contours.size(); i++) {
+        const c = contours.get(i);
+        const area = cv.contourArea(c);
+        if (area > minArea && area > bestArea) {
+          const approx = new cv.Mat();
+          cv.approxPolyDP(c, approx, 0.02 * cv.arcLength(c, true), true);
+          if (approx.rows === 4 && cv.isContourConvex(approx)) {
+            const d = approx.data32S;
+            best = [{ x: d[0], y: d[1] }, { x: d[2], y: d[3] }, { x: d[4], y: d[5] }, { x: d[6], y: d[7] }];
+            bestArea = area;
+          }
+          approx.delete();
+        }
+        c.delete();
+      }
+      return best ? orderPts(best) : null;
+    } catch (e) {
+      return null;
+    } finally {
+      [src, gray, edges, kernel, contours, hier].forEach(m => { try { m && m.delete(); } catch (e) { /* */ } });
+    }
+  }
+
+  function detectOnLarge(canvas) {
+    const small = downscale(canvas, 640);
+    const q = detectQuad(small);
+    if (!q) return null;
+    const s = canvas.width / small.width;
+    return q.map(p => ({ x: p.x * s, y: p.y * s }));
+  }
+  function fullQuad(c) { return [{ x: 0, y: 0 }, { x: c.width, y: 0 }, { x: c.width, y: c.height }, { x: 0, y: c.height }]; }
+  function insetQuad(c, f) { const dx = c.width * f, dy = c.height * f; return [{ x: dx, y: dy }, { x: c.width - dx, y: dy }, { x: c.width - dx, y: c.height - dy }, { x: dx, y: c.height - dy }]; }
+  function quadArea(q) { let a = 0; for (let i = 0; i < 4; i++) { const p = q[i], n = q[(i + 1) % 4]; a += p.x * n.y - n.x * p.y; } return Math.abs(a) / 2; }
+
+  // ============================================================
+  // KAMERA
+  // ============================================================
+  let stream = null, track = null, detectTimer = null, torchOn = false;
+  let lastQuad = null, lastQuadRel = null, stable = 0, capturing = false, cooldownUntil = 0;
+  const detCanvas = newCanvas(1, 1);
+
+  async function openCamera() {
+    show('camera');
+    setMode(S.mode);
+    updateCamCount();
+    setAutoBtn();
+    camHint('Menyalakan kamera…');
+    loadOpenCV();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { camHint('Browser tidak mendukung kamera. Pakai tombol galeri.'); return; }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } } });
+      if (S.screen !== 'camera') { stopCamera(); return; }
+      const v = $('#cam-video'); v.srcObject = stream; await v.play().catch(() => {});
+      track = stream.getVideoTracks()[0];
+      const caps = track.getCapabilities ? track.getCapabilities() : {};
+      $('#btn-torch').classList.toggle('hidden', !caps.torch);
+      torchOn = false; $('#btn-torch').setAttribute('aria-pressed', 'false');
+      camHint('Arahkan kamera ke dokumen');
+      lastQuad = null; stable = 0;
+      clearInterval(detectTimer); detectTimer = setInterval(detectTick, 400);
+    } catch (e) {
+      camHint('Kamera tidak bisa dibuka. Izinkan akses kamera, atau pakai galeri.');
+    }
+  }
+  function stopCamera() {
+    clearInterval(detectTimer); detectTimer = null;
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = null; track = null;
+    const ov = $('#cam-overlay'); ov.getContext('2d').clearRect(0, 0, ov.width, ov.height);
+  }
+  function camHint(t) { $('#cam-hint').textContent = t; }
+  function setAutoBtn() { const b = $('#btn-auto'); b.textContent = 'Auto: ' + (S.autoCapture ? 'ON' : 'OFF'); b.setAttribute('aria-pressed', String(S.autoCapture)); }
+  function setMode(m) {
+    S.mode = m;
+    $$('.mode-tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.mode === m)));
+  }
+  function updateCamCount() {
+    const n = S.pages.length, c = $('#cam-count');
+    c.textContent = n; c.classList.toggle('hidden', !n);
+    const tc = $('#cam-last-thumb'), x = tc.getContext('2d');
+    x.fillStyle = '#1E252E'; x.fillRect(0, 0, tc.width, tc.height);
+    if (n) { const img = new Image(); img.onload = () => { const s = Math.max(tc.width / img.width, tc.height / img.height); x.drawImage(img, (tc.width - img.width * s) / 2, (tc.height - img.height * s) / 2, img.width * s, img.height * s); }; img.src = S.pages[n - 1].thumbUrl; }
+  }
+
+  function detectTick() {
+    const v = $('#cam-video');
+    if (!cvReady || !v.videoWidth || capturing || S.screen !== 'camera') { drawOverlay(null); return; }
+    const s = Math.min(1, 420 / Math.max(v.videoWidth, v.videoHeight));
+    detCanvas.width = Math.round(v.videoWidth * s); detCanvas.height = Math.round(v.videoHeight * s);
+    detCanvas.getContext('2d').drawImage(v, 0, 0, detCanvas.width, detCanvas.height);
+    const q = detectQuad(detCanvas);
+    drawOverlay(q, detCanvas.width, detCanvas.height);
+    if (!q || quadArea(q) < detCanvas.width * detCanvas.height * 0.18) {
+      stable = 0; lastQuad = null; camHint(S.autoCapture ? 'Arahkan kamera ke dokumen' : 'Ketuk tombol putih untuk memotret');
+      return;
+    }
+    const diag = Math.hypot(detCanvas.width, detCanvas.height);
+    const moved = lastQuad ? q.reduce((m, p, i) => Math.max(m, Math.hypot(p.x - lastQuad[i].x, p.y - lastQuad[i].y)), 0) / diag : 1;
+    stable = moved < 0.025 ? stable + 1 : 0;
+    lastQuad = q;
+    lastQuadRel = q.map(p => ({ x: p.x / detCanvas.width, y: p.y / detCanvas.height }));   // relatif 0..1
+    if (S.autoCapture) {
+      camHint(stable >= 1 ? 'Dokumen terdeteksi — tahan sebentar…' : 'Dokumen terdeteksi');
+      if (stable >= 3 && Date.now() > cooldownUntil) capture();
+    } else {
+      camHint('Dokumen terdeteksi — ketuk tombol putih');
+    }
+  }
+
+  function drawOverlay(q, w, h) {
+    const ov = $('#cam-overlay'), vf = $('#viewfinder'), v = $('#cam-video');
+    const dpr = window.devicePixelRatio || 1;
+    const cw = vf.clientWidth, ch = vf.clientHeight;
+    if (ov.width !== Math.round(cw * dpr) || ov.height !== Math.round(ch * dpr)) { ov.width = Math.round(cw * dpr); ov.height = Math.round(ch * dpr); }
+    const x = ov.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, cw, ch);
+    if (!q || !v.videoWidth) return;
+    const s = Math.max(cw / v.videoWidth, ch / v.videoHeight), ox = (cw - v.videoWidth * s) / 2, oy = (ch - v.videoHeight * s) / 2;
+    const k = v.videoWidth / w;
+    const pts = q.map(p => ({ x: ox + p.x * k * s, y: oy + p.y * k * s }));
+    x.beginPath(); pts.forEach((p, i) => i ? x.lineTo(p.x, p.y) : x.moveTo(p.x, p.y)); x.closePath();
+    x.fillStyle = 'rgba(45,212,191,0.14)'; x.fill(); x.lineWidth = 3; x.strokeStyle = '#2DD4BF'; x.stroke();
+    x.fillStyle = '#2DD4BF'; pts.forEach(p => { x.beginPath(); x.arc(p.x, p.y, 7, 0, Math.PI * 2); x.fill(); });
+  }
+
+  async function capture() {
+    const v = $('#cam-video');
+    if (capturing) return;
+    if (!v.videoWidth) { toast('Kamera belum siap.', true); return; }
+    capturing = true; cooldownUntil = Date.now() + 2500;
+    const fl = $('#cam-flash'); fl.classList.add('on'); setTimeout(() => fl.classList.remove('on'), 60);
+    const s = Math.min(1, MAX_SRC / Math.max(v.videoWidth, v.videoHeight));
+    const c = newCanvas(v.videoWidth * s, v.videoHeight * s);
+    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+    let quad = null;
+    if (lastQuadRel && stable >= 1) quad = lastQuadRel.map(p => ({ x: p.x * c.width, y: p.y * c.height }));
+    if (!quad) quad = detectOnLarge(c);
+    if (!quad) quad = S.mode === 'ktp' ? insetQuad(c, 0.2) : insetQuad(c, 0.04);
+    capturing = false; stable = 0; lastQuadRel = null;
+    S.cur = { src: c, quad: quad, ktp: S.mode === 'ktp', origin: 'camera', editIndex: -1 };
+    openCrop();
+  }
+
+  async function handleGallery(files) {
+    files = Array.from(files || []).filter(f => /^image\//.test(f.type));
+    if (!files.length) return;
+    busy('Membuka foto…');
+    const ready = await Promise.race([loadOpenCV(), sleep(12000).then(() => false)]);
+    const items = [];
+    for (const f of files) {
+      try {
+        const bmp = await blobToCanvas(f);
+        const c = downscale(bmp, MAX_SRC);
+        items.push({ src: c, quad: (ready && detectOnLarge(c)) || insetQuad(c, 0.02), ktp: S.mode === 'ktp' && S.screen === 'camera', origin: 'gallery', editIndex: -1 });
+      } catch (e) { toast('Ada foto yang tidak bisa dibuka.', true); }
+    }
+    idle();
+    if (!items.length) return;
+    S.cur = items.shift(); S.queue = items;
+    openCrop();
+  }
+
+  // ============================================================
+  // CROP (sesuaikan tepi)
+  // ============================================================
+  const CR = { scale: 1, ox: 0, oy: 0, drag: -1 };
+
+  function openCrop() {
+    show('crop');
+    const total = S.pages.length + 1 + (S.queue ? S.queue.length : 0);
+    $('#crop-sub').textContent = S.cur.editIndex >= 0 ? 'Edit halaman ' + (S.cur.editIndex + 1) : 'Halaman ' + (S.pages.length + 1) + (total > S.pages.length + 1 ? ' dari ' + total : '');
+    requestAnimationFrame(layoutCrop);
+  }
+
+  function layoutCrop() {
+    if (S.screen !== 'crop' || !S.cur) return;
+    const st = $('#crop-stage'), src = S.cur.src;
+    const sw = st.clientWidth, sh = st.clientHeight, pad = 26;
+    CR.scale = Math.min((sw - pad * 2) / src.width, (sh - pad * 2 - 20) / src.height);
+    const dw = src.width * CR.scale, dh = src.height * CR.scale;
+    CR.ox = (sw - dw) / 2; CR.oy = (sh - dh) / 2 - 8;
+    const cv = $('#crop-canvas'), dpr = window.devicePixelRatio || 1;
+    cv.width = Math.round(dw * dpr); cv.height = Math.round(dh * dpr);
+    cv.style.width = dw + 'px'; cv.style.height = dh + 'px'; cv.style.left = CR.ox + 'px'; cv.style.top = CR.oy + 'px';
+    const x = cv.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, cv.width, cv.height);
+    drawCropQuad();
+  }
+
+  function drawCropQuad() {
+    const st = $('#crop-stage'), q = S.cur.quad;
+    const pts = q.map(p => ({ x: CR.ox + p.x * CR.scale, y: CR.oy + p.y * CR.scale }));
+    const W = st.clientWidth, H = st.clientHeight;
+    const poly = pts.map(p => p.x.toFixed(1) + ',' + p.y.toFixed(1)).join(' ');
+    $('#crop-svg').setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    $('#crop-svg').innerHTML =
+      '<path d="M0 0H' + W + 'V' + H + 'H0Z M' + pts.map(p => p.x.toFixed(1) + ' ' + p.y.toFixed(1)).join(' L') + ' Z" fill="rgba(0,0,0,0.55)" fill-rule="evenodd"/>' +
+      '<polygon points="' + poly + '" fill="none" stroke="#2DD4BF" stroke-width="2.5"/>';
+    $$('.handle').forEach(h => { const p = pts[+h.dataset.i]; h.style.left = p.x + 'px'; h.style.top = p.y + 'px'; });
+  }
+
+  function drawMagnifier(i) {
+    const mag = $('#crop-mag'), src = S.cur.src, p = S.cur.quad[i];
+    const x = mag.getContext('2d'), zoom = 2.2 * CR.scale, r = mag.width / 2 / zoom;
+    x.fillStyle = '#000'; x.fillRect(0, 0, mag.width, mag.height);
+    x.drawImage(src, p.x - r, p.y - r, r * 2, r * 2, 0, 0, mag.width, mag.height);
+    x.strokeStyle = '#2DD4BF'; x.lineWidth = 2;
+    x.beginPath(); x.moveTo(mag.width / 2, mag.height / 2 - 14); x.lineTo(mag.width / 2, mag.height / 2 + 14); x.moveTo(mag.width / 2 - 14, mag.height / 2); x.lineTo(mag.width / 2 + 14, mag.height / 2); x.stroke();
+    const st = $('#crop-stage');
+    const screenX = CR.ox + p.x * CR.scale;
+    mag.style.left = (screenX < st.clientWidth / 2 ? st.clientWidth - 132 : 12) + 'px';
+    mag.classList.remove('hidden');
+  }
+
+  function bindCropHandles() {
+    $$('.handle').forEach(h => {
+      h.addEventListener('pointerdown', e => {
+        e.preventDefault(); CR.drag = +h.dataset.i; h.setPointerCapture(e.pointerId); h.classList.add('drag'); drawMagnifier(CR.drag);
+      });
+      h.addEventListener('pointermove', e => {
+        if (CR.drag !== +h.dataset.i) return;
+        const r = $('#crop-stage').getBoundingClientRect(), src = S.cur.src;
+        const x = (e.clientX - r.left - CR.ox) / CR.scale, y = (e.clientY - r.top - CR.oy) / CR.scale;
+        S.cur.quad[CR.drag] = { x: Math.max(0, Math.min(src.width, x)), y: Math.max(0, Math.min(src.height, y)) };
+        drawCropQuad(); drawMagnifier(CR.drag);
+      });
+      const end = () => { CR.drag = -1; h.classList.remove('drag'); $('#crop-mag').classList.add('hidden'); };
+      h.addEventListener('pointerup', end); h.addEventListener('pointercancel', end);
+    });
+  }
+
+  function rotateCur() {
+    const s = S.cur.src, c = newCanvas(s.height, s.width), x = c.getContext('2d');
+    x.translate(c.width, 0); x.rotate(Math.PI / 2); x.drawImage(s, 0, 0);
+    S.cur.quad = orderPts(S.cur.quad.map(p => ({ x: s.height - p.y, y: p.x })));
+    S.cur.src = c;
+    layoutCrop();
+  }
+
+  // ---------- meluruskan perspektif ----------
+  function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+  function warpSize(q, ktp) {
+    let W = Math.max(dist(q[0], q[1]), dist(q[3], q[2])), H = Math.max(dist(q[0], q[3]), dist(q[1], q[2]));
+    if (ktp) { if (H > W) { const t = W; W = H; H = t; } W = Math.min(W * 1.15, MAX_KTP); H = W / KTP_RATIO; }
+    else { const s = Math.min(1, MAX_DOC / Math.max(W, H)); W *= s; H *= s; }
+    return { W: Math.max(10, Math.round(W)), H: Math.max(10, Math.round(H)) };
+  }
+  function warp(src, quad, ktp) {
+    let q = quad;
+    if (ktp) {   // kartu difoto tegak: putar urutan sudut agar hasil mendatar
+      const w0 = Math.max(dist(q[0], q[1]), dist(q[3], q[2])), h0 = Math.max(dist(q[0], q[3]), dist(q[1], q[2]));
+      if (h0 > w0) q = [q[3], q[0], q[1], q[2]];
+    }
+    const { W, H } = warpSize(q, ktp);
+    if (cvReady) {
+      const cv = window.cv; let s, d, M, a, b;
+      try {
+        s = cv.imread(src); d = new cv.Mat();
+        a = cv.matFromArray(4, 1, cv.CV_32FC2, [q[0].x, q[0].y, q[1].x, q[1].y, q[2].x, q[2].y, q[3].x, q[3].y]);
+        b = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, W, 0, W, H, 0, H]);
+        M = cv.getPerspectiveTransform(a, b);
+        cv.warpPerspective(s, d, M, new cv.Size(W, H), cv.INTER_LINEAR, cv.BORDER_REPLICATE, new cv.Scalar());
+        const out = newCanvas(W, H); cv.imshow(out, d); return out;
+      } catch (e) { /* jatuh ke versi JS */ }
+      finally { [s, d, M, a, b].forEach(m => { try { m && m.delete(); } catch (e) { /* */ } }); }
+    }
+    return warpJS(src, q, W, H);
+  }
+
+  function solve(A, b) {
+    const n = b.length, M = A.map((r, i) => r.concat([b[i]]));
+    for (let c = 0; c < n; c++) {
+      let piv = c; for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[piv][c])) piv = r;
+      const t = M[c]; M[c] = M[piv]; M[piv] = t;
+      for (let r = 0; r < n; r++) {
+        if (r === c) continue;
+        const f = M[r][c] / M[c][c];
+        for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k];
+      }
+    }
+    return M.map((r, i) => r[n] / r[i]);
+  }
+  function homography(from, to) {
+    const A = [], b = [];
+    for (let i = 0; i < 4; i++) {
+      const x = from[i].x, y = from[i].y, u = to[i].x, v = to[i].y;
+      A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); b.push(u);
+      A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); b.push(v);
+    }
+    const h = solve(A, b); h.push(1); return h;
+  }
+  function warpJS(src, q, W, H) {
+    const h = homography([{ x: 0, y: 0 }, { x: W, y: 0 }, { x: W, y: H }, { x: 0, y: H }], q);   // tujuan → sumber
+    const sw = src.width, sh = src.height;
+    const sd = ctx2d(src).getImageData(0, 0, sw, sh).data;
+    const out = newCanvas(W, H), oc = ctx2d(out), od = oc.createImageData(W, H), o = od.data;
+    let k = 0;
+    for (let v = 0; v < H; v++) {
+      for (let u = 0; u < W; u++, k += 4) {
+        const den = h[6] * u + h[7] * v + 1;
+        let x = (h[0] * u + h[1] * v + h[2]) / den, y = (h[3] * u + h[4] * v + h[5]) / den;
+        x = Math.max(0, Math.min(sw - 1.001, x)); y = Math.max(0, Math.min(sh - 1.001, y));
+        const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0;
+        const i00 = (y0 * sw + x0) * 4, i10 = i00 + 4, i01 = i00 + sw * 4, i11 = i01 + 4;
+        for (let c = 0; c < 3; c++) {
+          const top = sd[i00 + c] + (sd[i10 + c] - sd[i00 + c]) * fx;
+          const bot = sd[i01 + c] + (sd[i11 + c] - sd[i01 + c]) * fx;
+          o[k + c] = top + (bot - top) * fy;
+        }
+        o[k + 3] = 255;
+      }
+    }
+    oc.putImageData(od, 0, 0);
+    return out;
+  }
+
+  // ============================================================
+  // FILTER
+  // ============================================================
+  /** Peta latar (kertas) per piksel: max-pool per blok → haluskan → perbesar. */
+  function backgroundMap(L, w, h) {
+    const bs = Math.max(8, Math.round(Math.max(w, h) / 48));
+    const gw = Math.ceil(w / bs), gh = Math.ceil(h / bs);
+    const g = new Float32Array(gw * gh);
+    for (let y = 0; y < h; y++) {
+      const gy = (y / bs) | 0, row = y * w;
+      for (let x = 0; x < w; x++) {
+        const gi = gy * gw + ((x / bs) | 0), v = L[row + x];
+        if (v > g[gi]) g[gi] = v;
+      }
+    }
+    // haluskan 2× (rata-rata 3x3)
+    let a = g, b = new Float32Array(gw * gh);
+    for (let pass = 0; pass < 2; pass++) {
+      for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+        let s = 0, n = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const yy = y + dy, xx = x + dx;
+          if (yy >= 0 && yy < gh && xx >= 0 && xx < gw) { s += a[yy * gw + xx]; n++; }
+        }
+        b[y * gw + x] = s / n;
+      }
+      const t = a; a = b; b = t;
+    }
+    const gc = newCanvas(gw, gh), gx = gc.getContext('2d'), gd = gx.createImageData(gw, gh);
+    for (let i = 0; i < gw * gh; i++) { const v = Math.max(1, Math.min(255, a[i])); gd.data[i * 4] = gd.data[i * 4 + 1] = gd.data[i * 4 + 2] = v; gd.data[i * 4 + 3] = 255; }
+    gx.putImageData(gd, 0, 0);
+    const big = newCanvas(w, h), bx = ctx2d(big);
+    bx.imageSmoothingEnabled = true; bx.imageSmoothingQuality = 'high';
+    bx.drawImage(gc, 0, 0, gw, gh, -bs / 2, -bs / 2, gw * bs, gh * bs);   // pusat blok sejajar
+    const bd = bx.getImageData(0, 0, w, h).data, out = new Uint8ClampedArray(w * h);
+    for (let i = 0; i < w * h; i++) out[i] = Math.max(1, bd[i * 4]);
+    return out;
+  }
+
+  function levels(v, black, white, gamma) {
+    let t = (v - black) / (white - black); t = t < 0 ? 0 : t > 1 ? 1 : t;
+    return 255 * Math.pow(t, gamma);
+  }
+  const LUT_AJAIB = new Uint8ClampedArray(256), LUT_ABU = new Uint8ClampedArray(256), LUT_HEMAT = new Uint8ClampedArray(256);
+  for (let i = 0; i < 256; i++) {
+    LUT_AJAIB[i] = levels(i, 35, 232, 1.25);
+    LUT_ABU[i] = levels(i, 20, 240, 1.1);
+    LUT_HEMAT[i] = 255 - (255 - levels(i, 35, 232, 1.0)) * 0.55;
+  }
+
+  /** Terapkan filter + kecerahan. Mengembalikan canvas baru. */
+  function applyFilter(src, id, br) {
+    br = br || 0;
+    const w = src.width, h = src.height, out = newCanvas(w, h), x = ctx2d(out);
+    x.drawImage(src, 0, 0);
+    if (id === 'asli' && !br) return out;
+    const img = x.getImageData(0, 0, w, h), d = img.data, n = w * h;
+    if (id === 'asli') {
+      for (let i = 0; i < n * 4; i += 4) { d[i] += br; d[i + 1] += br; d[i + 2] += br; }
+    } else {
+      const L = new Uint8ClampedArray(n);
+      for (let i = 0, j = 0; j < n; i += 4, j++) L[j] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      const bg = backgroundMap(L, w, h);
+      if (id === 'ajaib') {
+        for (let i = 0, j = 0; j < n; i += 4, j++) {
+          const k = 255 / bg[j];
+          d[i] = LUT_AJAIB[Math.min(255, d[i] * k) | 0] + br;
+          d[i + 1] = LUT_AJAIB[Math.min(255, d[i + 1] * k) | 0] + br;
+          d[i + 2] = LUT_AJAIB[Math.min(255, d[i + 2] * k) | 0] + br;
+        }
+      } else {
+        const thr = 185 - br * 0.8;
+        for (let i = 0, j = 0; j < n; i += 4, j++) {
+          const nv = Math.min(255, L[j] * 255 / bg[j]);
+          let v;
+          if (id === 'hp') v = nv < thr ? 0 : 255;
+          else if (id === 'abu') v = LUT_ABU[nv | 0] + br;
+          else v = LUT_HEMAT[nv | 0] + br;
+          d[i] = d[i + 1] = d[i + 2] = v;
+        }
+      }
+    }
+    x.putImageData(img, 0, 0);
+    return out;
+  }
+
+  const FL = { preview: null, thumbSrc: null, raf: 0 };
+  function openFilter() {
+    show('filter');
+    const base = S.cur.base;
+    FL.preview = downscale(base, 1000);
+    FL.thumbSrc = downscale(base, 160);
+    if (S.cur.ktp && S.cur.filterId == null) S.cur.filterId = 'asli';
+    if (S.cur.filterId == null) S.cur.filterId = S.filterId;
+    if (S.cur.brightness == null) S.cur.brightness = 0;
+    $('#brightness').value = S.cur.brightness;
+    $('#filter-strip').innerHTML = FILTERS.map(f =>
+      '<button class="f-btn" data-act="pick-filter" data-f="' + f.id + '" aria-pressed="' + (f.id === S.cur.filterId) + '"><canvas width="62" height="80" aria-hidden="true"></canvas>' + f.label + '</button>'
+    ).join('');
+    $$('#filter-strip .f-btn').forEach(b => {
+      const out = applyFilter(FL.thumbSrc, b.dataset.f, 0), c = $('canvas', b);
+      c.width = out.width; c.height = out.height; c.getContext('2d').drawImage(out, 0, 0);
+    });
+    renderFilterPreview();
+  }
+  function renderFilterPreview() {
+    cancelAnimationFrame(FL.raf);
+    FL.raf = requestAnimationFrame(() => {
+      const out = applyFilter(FL.preview, S.cur.filterId, S.cur.brightness), c = $('#filter-canvas');
+      c.width = out.width; c.height = out.height; c.getContext('2d').drawImage(out, 0, 0);
+    });
+  }
+
+  async function finishPage() {
+    busy('Menyimpan halaman…');
+    await nextFrame();
+    const cur = S.cur;
+    const full = applyFilter(cur.base, cur.filterId, cur.brightness);
+    const [fullBlob, srcBlob] = await Promise.all([canvasToBlob(full, 'image/jpeg', 0.92), canvasToBlob(cur.src, 'image/jpeg', 0.9)]);
+    const page = {
+      id: uid(), fullBlob: fullBlob, srcBlob: srcBlob, quad: cur.quad.map(p => ({ x: p.x, y: p.y })),
+      ktp: cur.ktp, filterId: cur.filterId, brightness: cur.brightness, w: full.width, h: full.height,
+      thumbUrl: downscale(full, 320).toDataURL('image/jpeg', 0.75)
+    };
+    if (!cur.ktp) { S.filterId = cur.filterId; savePref(); }
+    if (cur.editIndex >= 0) S.pages[cur.editIndex] = page; else S.pages.push(page);
+    S.lastPdf = null;
+    idle();
+    if (S.queue && S.queue.length) { S.cur = S.queue.shift(); openCrop(); return; }
+    S.cur = null;
+    openSave();
+  }
+
+  // ============================================================
+  // SIMPAN PDF
+  // ============================================================
+  function openSave() {
+    show('save');
+    if (!$('#file-name').value) $('#file-name').value = defaultName();
+    renderPages();
+    setSeg('#seg-paper', 'paper', S.paper);
+    setSeg('#seg-quality', 'quality', S.quality);
+    $('#ocr-toggle').setAttribute('aria-checked', String(S.ocr));
+  }
+  function setSeg(sel, key, val) { $$(sel + ' button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset[key] === val))); }
+
+  function renderPages() {
+    $('#save-count').textContent = S.pages.length;
+    $('#pages-grid').innerHTML = S.pages.map((p, i) =>
+      '<button class="page-tile" data-act="page-menu" data-i="' + i + '" aria-label="Halaman ' + (i + 1) + '"><img src="' + p.thumbUrl + '" alt=""><span class="no">' + (i + 1) + '</span>' + (p.ktp ? '<span class="kt">KTP</span>' : '') + '</button>'
+    ).join('') + '<button class="page-add" data-act="scan-more" aria-label="Tambah halaman"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>';
+  }
+
+  function pdfKey() { return JSON.stringify([S.pages.map(p => p.id), S.paper, S.quality, S.ocr]); }
+
+  async function buildPdf() {
+    if (S.lastPdf && S.lastPdf.key === pdfKey()) return S.lastPdf.blob;
+    if (!window.jspdf) throw new Error('Pustaka PDF belum termuat. Periksa internet lalu muat ulang.');
+    const { jsPDF } = window.jspdf;
+    const Q = QUALITY[S.quality];
+    const paper = PAPER[S.paper];
+
+    // KTP berurutan digabung 2 per lembar (depan & belakang)
+    const groups = [];
+    for (let i = 0; i < S.pages.length; i++) {
+      const p = S.pages[i];
+      if (p.ktp && S.pages[i + 1] && S.pages[i + 1].ktp) { groups.push([p, S.pages[i + 1]]); i++; }
+      else groups.push([p]);
+    }
+
+    let worker = null;
+    if (S.ocr) {
+      busy('Menyiapkan pengenal teks…', 2);
+      if (!window.Tesseract) await loadScript(TESSERACT_URL);
+      worker = await window.Tesseract.createWorker('ind+eng', 1, {
+        logger: m => { if (m.status && /loading|initializ/.test(m.status)) busy('Mengunduh data bahasa (sekali saja)…', Math.round((m.progress || 0) * 10)); }
+      });
+    }
+
+    let doc = null;
+    try {
+      for (let g = 0; g < groups.length; g++) {
+        const grp = groups[g];
+        const pct = Math.round(10 + (g / groups.length) * (S.ocr ? 80 : 85));
+        busy(S.ocr ? 'Mengenali teks halaman ' + (g + 1) + ' dari ' + groups.length + '…' : 'Menyusun PDF halaman ' + (g + 1) + ' dari ' + groups.length + '…', pct);
+        await nextFrame();
+
+        const isKtp = grp[0].ktp;
+        let pw, ph;
+        if (isKtp) { pw = paper[0]; ph = paper[1]; }
+        else { const land = grp[0].w > grp[0].h; pw = land ? paper[1] : paper[0]; ph = land ? paper[0] : paper[1]; }
+        const orient = pw > ph ? 'l' : 'p';
+        if (!doc) doc = new jsPDF({ unit: 'mm', format: [Math.min(pw, ph), Math.max(pw, ph)], orientation: orient, compress: true });
+        else doc.addPage([Math.min(pw, ph), Math.max(pw, ph)], orient);
+
+        for (let j = 0; j < grp.length; j++) {
+          const p = grp[j];
+          const c = downscale(await blobToCanvas(p.fullBlob), isKtp ? Math.min(Q.max, 1200) : Q.max);
+          const data = c.toDataURL('image/jpeg', Q.q);
+          let X, Y, Wm, Hm;
+          if (isKtp) { Wm = 85.6; Hm = 54; X = (pw - Wm) / 2; Y = 25 + j * (Hm + 18); }
+          else { const s = Math.min(pw / c.width, ph / c.height); Wm = c.width * s; Hm = c.height * s; X = (pw - Wm) / 2; Y = (ph - Hm) / 2; }
+          doc.addImage(data, 'JPEG', X, Y, Wm, Hm, undefined, 'FAST');
+          if (worker) {
+            const r = await worker.recognize(c);
+            addTextLayer(doc, r.data, X, Y, Wm / c.width);
+          }
+        }
+      }
+    } finally {
+      if (worker) worker.terminate();
+    }
+    const blob = doc.output('blob');
+    S.lastPdf = { key: pdfKey(), blob: blob };
+    return blob;
+  }
+
+  function addTextLayer(doc, data, X, Y, mmPerPx) {
+    const lines = (data && data.lines) || [];
+    lines.forEach(l => {
+      const text = String(l.text || '').replace(/[^\x20-\x7E\u00A0-\u00FF]/g, '').trim();
+      if (!text || !l.bbox || (l.confidence != null && l.confidence < 30)) return;
+      const b = l.bbox, hMm = (b.y1 - b.y0) * mmPerPx, wMm = (b.x1 - b.x0) * mmPerPx;
+      if (hMm <= 0 || wMm <= 0) return;
+      const pt = Math.max(2, (hMm / 0.3528) * 0.85);
+      doc.setFontSize(pt);
+      const tw = doc.getTextWidth(text);
+      const cs = text.length > 1 ? (wMm - tw) / (text.length - 1) : 0;
+      try { doc.text(text, X + b.x0 * mmPerPx, Y + b.y1 * mmPerPx - hMm * 0.2, { renderingMode: 'invisible', charSpace: cs }); } catch (e) { /* lewati baris bermasalah */ }
+    });
+  }
+
+  function currentFileName() {
+    let n = $('#file-name').value.trim() || defaultName();
+    n = n.replace(/[\\/:*?"<>|]/g, ' ').trim();
+    return /\.pdf$/i.test(n) ? n : n + '.pdf';
+  }
+
+  async function savePdf() {
+    if (!S.pages.length) { toast('Belum ada halaman.', true); return; }
+    let blob;
+    try { blob = await buildPdf(); }
+    catch (e) { idle(); toast('Gagal menyusun PDF: ' + e.message, true); return; }
+    if (blob.size > S.maksUploadMb * 1024 * 1024) { idle(); toast('PDF ' + fmtSize(blob.size / 1024) + ' melebihi batas ' + S.maksUploadMb + ' MB. Pilih kualitas Standar.', true); return; }
+    busy('Mengunggah ke Google Drive…', 95);
+    const nama = currentFileName();
+    const r = await api('doc.upload', {
+      nama: nama, base64: abToBase64(await blob.arrayBuffer()),
+      halaman: S.pages.length, ocr: S.ocr, kertas: S.paper
+    });
+    idle();
+    if (!r.success) { toast(r.message + ' — PDF masih ada di HP, tekan tombol bagikan untuk menyimpan.', true); return; }
+    S.docs.unshift(r.data);
+    const done = { blob: blob, nama: r.data.nama };
+    S.pages = []; S.lastPdf = null; S.queue = [];
+    $('#file-name').value = '';
+    goHome(); renderDocs();
+    S.justSaved = done;
+    openSheet('Tersimpan di Google Drive ✓',
+      '<p class="muted">' + esc(done.nama) + ' · ' + fmtSize(blob.size / 1024) + '</p><div class="sheet-list">' +
+      sheetItem('saved-share', 'Bagikan', IC.share) + sheetItem('saved-download', 'Unduh ke HP', IC.down) + '</div>' +
+      '<button class="btn btn-primary btn-block" data-act="sheet-close">Selesai</button>');
+  }
+
+  async function shareLocal() {
+    if (!S.pages.length) { toast('Belum ada halaman.', true); return; }
+    try { const blob = await buildPdf(); idle(); await shareBlob(blob, currentFileName()); }
+    catch (e) { idle(); toast('Gagal menyusun PDF: ' + e.message, true); }
+  }
+
+  // ============================================================
+  // ADMIN
+  // ============================================================
+  async function loadUsers() {
+    $('#user-list').innerHTML = '<div class="empty"><div class="spinner" style="margin:0 auto"></div></div>';
+    const r = await api('admin.users', {});
+    if (!r.success) { $('#user-list').innerHTML = '<div class="empty">' + esc(r.message) + '</div>'; return; }
+    S.users = r.data || [];
+    setAdminBadge(S.users.filter(u => u.status === 'menunggu').length);
+    renderUsers();
+  }
+  function renderUsers() {
+    $$('#user-chips button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.filter === S.userFilter)));
+    const f = S.userFilter;
+    const list = S.users.filter(u => f === 'semua' || (f === 'lain' ? (u.status === 'ditolak' || u.status === 'nonaktif') : u.status === f));
+    if (!list.length) { $('#user-list').innerHTML = '<div class="empty">' + (f === 'menunggu' ? 'Tidak ada pendaftar yang menunggu.' : 'Tidak ada pengguna.') + '</div>'; return; }
+    const tagCls = { aktif: '', menunggu: 'warn', ditolak: 'bad', nonaktif: 'bad' };
+    $('#user-list').innerHTML = list.map(u => {
+      const self = S.me && u.email === S.me.email;
+      const e = ' data-email="' + esc(u.email) + '"';
+      let acts = '';
+      if (self) acts = '<span class="muted small">Akun Anda</span>';
+      else if (u.status === 'menunggu') acts = '<button class="btn btn-primary btn-sm" data-act="user-status" data-status="aktif"' + e + '>Setujui</button><button class="btn btn-danger btn-sm" data-act="user-confirm" data-status="ditolak"' + e + '>Tolak</button>';
+      else if (u.status === 'aktif') acts = '<button class="btn btn-ghost btn-sm" data-act="user-role" data-peran="' + (u.peran === 'admin' ? 'user' : 'admin') + '"' + e + '>' + (u.peran === 'admin' ? 'Jadikan pengguna biasa' : 'Jadikan admin') + '</button><button class="btn btn-danger btn-sm" data-act="user-confirm" data-status="nonaktif"' + e + '>Nonaktifkan</button>';
+      else acts = '<button class="btn btn-primary btn-sm" data-act="user-status" data-status="aktif"' + e + '>Aktifkan</button>';
+      return '<div class="user-card"><div class="user-top">' +
+        (u.foto ? '<img class="avatar" src="' + esc(u.foto) + '" alt="" referrerpolicy="no-referrer">' : '<span class="avatar"></span>') +
+        '<div class="doc-meta"><div class="doc-name">' + esc(u.nama) + (u.peran === 'admin' ? '<span class="tag">ADMIN</span>' : '') + '<span class="tag ' + tagCls[u.status] + '">' + esc(u.status.toUpperCase()) + '</span></div>' +
+        '<div class="doc-sub">' + esc(u.email) + '</div><div class="doc-sub">Daftar ' + esc(fmtDate(u.tgl_daftar)) + ' · ' + (u.jumlahDokumen || 0) + ' dokumen</div></div></div>' +
+        '<div class="user-actions">' + acts + '</div></div>';
+    }).join('');
+  }
+  async function setUserStatus(email, status) {
+    busy('Menyimpan…');
+    const r = await api('admin.setStatus', { email: email, status: status });
+    idle();
+    toast(r.message, !r.success);
+    if (r.success) { const u = S.users.find(x => x.email === email); if (u) u.status = status; setAdminBadge(S.users.filter(x => x.status === 'menunggu').length); renderUsers(); }
+  }
+
+  // ============================================================
+  // AKSI (event delegation)
+  // ============================================================
+  const ACT = {
+    'login-reset': () => { if (window.google && google.accounts) google.accounts.id.disableAutoSelect(); showLogin('default'); },
+    'logout': () => {
+      openSheet('Keluar dari aplikasi?', (S.pages.length ? '<p class="muted">' + S.pages.length + ' halaman yang belum disimpan akan hilang.</p>' : '') +
+        '<div class="sheet-list">' + sheetItem('logout-yes', 'Keluar', IC.left, { danger: true }) + sheetItem('logout-all', 'Keluar dari semua perangkat', IC.left, { danger: true }) + '</div>');
+    },
+    'logout-yes': () => { closeSheet(); doLogout(); },
+    'logout-all': async () => { closeSheet(); busy('Keluar…'); await api('auth.logoutAll', {}); idle(); doLogout(); },
+    'sheet-close': () => closeSheet(),
+
+    'scan-new': () => { S.queue = []; openCamera(); },
+    'scan-more': () => { S.queue = []; openCamera(); },
+    'reload-docs': () => loadDocs(),
+    'open-save': () => { if (S.pages.length) openSave(); else toast('Belum ada halaman yang difoto.'); },
+    'open-admin': () => { show('admin'); loadUsers(); },
+    'admin-back': () => goHome(),
+    'reload-users': () => loadUsers(),
+
+    'doc-menu': el => {
+      const d = S.docs.find(x => x.id === el.dataset.id); if (!d) return;
+      S.menuDoc = d;
+      openSheet(d.nama, '<p class="muted small">' + d.halaman + ' halaman · ' + fmtSize(d.ukuranKb) + ' · ' + esc(fmtDate(d.dibuat)) + '</p><div class="sheet-list">' +
+        sheetItem('doc-open', 'Buka / Unduh', IC.down) + sheetItem('doc-share', 'Bagikan', IC.share) +
+        sheetItem('doc-rename', 'Ganti nama', IC.edit) + sheetItem('doc-delete', 'Hapus', IC.trash, { danger: true }) + '</div>');
+    },
+    'doc-open': async () => { closeSheet(); const f = await fetchDocBlob(S.menuDoc.id); if (f) downloadBlob(f.blob, f.nama); },
+    'doc-share': async () => { closeSheet(); const f = await fetchDocBlob(S.menuDoc.id); if (f) shareBlob(f.blob, f.nama); },
+    'doc-rename': () => {
+      const base = S.menuDoc.nama.replace(/\.pdf$/i, '');
+      openSheet('Ganti nama', '<div class="field"><label for="rename-input">Nama file</label><input id="rename-input" type="text" value="' + esc(base) + '" autocomplete="off"></div>' +
+        '<button class="btn btn-primary btn-block" data-act="doc-rename-save">Simpan</button>');
+      setTimeout(() => { const i = $('#rename-input'); i.focus(); i.select(); }, 50);
+    },
+    'doc-rename-save': async () => {
+      const nama = $('#rename-input').value.trim(); if (!nama) return;
+      closeSheet(); busy('Menyimpan…');
+      const r = await api('doc.rename', { id: S.menuDoc.id, nama: nama });
+      idle(); toast(r.message, !r.success);
+      if (r.success) { const i = S.docs.findIndex(x => x.id === r.data.id); if (i >= 0) S.docs[i] = r.data; renderDocs(); }
+    },
+    'doc-delete': () => {
+      openSheet('Hapus dokumen?', '<p class="muted">' + esc(S.menuDoc.nama) + ' akan dipindahkan ke sampah Google Drive.</p>' +
+        '<div class="row gap10"><button class="btn btn-ghost grow" data-act="sheet-close">Batal</button><button class="btn btn-danger grow" data-act="doc-delete-yes">Hapus</button></div>');
+    },
+    'doc-delete-yes': async () => {
+      closeSheet(); busy('Menghapus…');
+      const r = await api('doc.delete', { id: S.menuDoc.id });
+      idle(); toast(r.message, !r.success);
+      if (r.success) { S.docs = S.docs.filter(x => x.id !== S.menuDoc.id); renderDocs(); }
+    },
+    'saved-share': () => { closeSheet(); if (S.justSaved) shareBlob(S.justSaved.blob, S.justSaved.nama); },
+    'saved-download': () => { closeSheet(); if (S.justSaved) downloadBlob(S.justSaved.blob, S.justSaved.nama); },
+
+    // kamera
+    'cam-close': () => { stopCamera(); if (S.pages.length) openSave(); else goHome(); },
+    'torch': async () => {
+      if (!track) return; torchOn = !torchOn;
+      try { await track.applyConstraints({ advanced: [{ torch: torchOn }] }); } catch (e) { torchOn = false; }
+      $('#btn-torch').setAttribute('aria-pressed', String(torchOn));
+    },
+    'auto-toggle': () => { S.autoCapture = !S.autoCapture; localStorage.setItem(LS_AUTO, S.autoCapture ? '1' : '0'); setAutoBtn(); stable = 0; },
+    'capture': () => capture(),
+
+    // crop
+    'crop-back': () => {
+      if (S.cur && S.cur.editIndex >= 0) { S.cur = null; openSave(); return; }
+      if (S.cur && S.cur.origin === 'camera') { S.cur = null; S.queue = []; openCamera(); return; }
+      S.cur = null; S.queue = [];
+      if (S.pages.length) openSave(); else goHome();
+    },
+    'crop-retake': () => ACT['crop-back'](),
+    'crop-rotate': () => rotateCur(),
+    'crop-auto': async () => {
+      busy('Mencari tepi dokumen…');
+      const ok = await Promise.race([loadOpenCV(), sleep(12000).then(() => false)]);
+      const q = ok ? detectOnLarge(S.cur.src) : null;
+      idle();
+      if (q) { S.cur.quad = q; drawCropQuad(); } else toast(ok ? 'Tepi tidak terdeteksi. Geser titik sudut secara manual.' : 'Deteksi otomatis belum siap. Geser titik sudut secara manual.', true);
+    },
+    'crop-full': () => { S.cur.quad = fullQuad(S.cur.src); drawCropQuad(); },
+    'crop-next': async () => {
+      busy('Meluruskan dokumen…'); await nextFrame();
+      try { S.cur.base = warp(S.cur.src, S.cur.quad, S.cur.ktp); }
+      catch (e) { idle(); toast('Gagal meluruskan: ' + e.message, true); return; }
+      idle();
+      openFilter();
+    },
+
+    // filter
+    'filter-back': () => { openCrop(); },
+    'pick-filter': el => { S.cur.filterId = el.dataset.f; $$('#filter-strip .f-btn').forEach(b => b.setAttribute('aria-pressed', String(b === el))); renderFilterPreview(); },
+    'filter-done': () => finishPage(),
+
+    // simpan
+    'save-back': () => goHome(),
+    'page-menu': el => {
+      const i = +el.dataset.i; S.menuPage = i;
+      openSheet('Halaman ' + (i + 1), '<div class="sheet-list">' +
+        sheetItem('page-left', 'Pindah ke kiri', IC.left, { disabled: i === 0 }) +
+        sheetItem('page-right', 'Pindah ke kanan', IC.right, { disabled: i === S.pages.length - 1 }) +
+        sheetItem('page-edit', 'Edit tepi & filter', IC.crop) +
+        sheetItem('page-del', 'Hapus halaman', IC.trash, { danger: true }) + '</div>');
+    },
+    'page-left': () => movePage(-1),
+    'page-right': () => movePage(1),
+    'page-del': () => { closeSheet(); S.pages.splice(S.menuPage, 1); S.lastPdf = null; renderPages(); updateCamCount(); if (!S.pages.length) goHome(); },
+    'page-edit': async () => {
+      closeSheet(); busy('Membuka halaman…');
+      const p = S.pages[S.menuPage], src = await blobToCanvas(p.srcBlob);
+      idle();
+      S.queue = [];
+      S.cur = { src: src, quad: p.quad.map(q => ({ x: q.x, y: q.y })), ktp: p.ktp, origin: 'edit', editIndex: S.menuPage, filterId: p.filterId, brightness: p.brightness };
+      openCrop();
+    },
+    'ocr-toggle': el => { S.ocr = !S.ocr; el.setAttribute('aria-checked', String(S.ocr)); savePref(); },
+    'save-pdf': () => savePdf(),
+    'share-local': () => shareLocal(),
+
+    // admin
+    'user-status': el => setUserStatus(el.dataset.email, el.dataset.status),
+    'user-confirm': el => {
+      const st = el.dataset.status, em = el.dataset.email;
+      S.menuUser = { email: em, status: st };
+      openSheet(st === 'ditolak' ? 'Tolak pendaftaran?' : 'Nonaktifkan pengguna?',
+        '<p class="muted">' + esc(em) + (st === 'nonaktif' ? ' tidak bisa masuk lagi sampai diaktifkan kembali. Dokumennya tetap tersimpan.' : ' akan mendapat email bahwa pendaftarannya tidak disetujui.') + '</p>' +
+        '<div class="row gap10"><button class="btn btn-ghost grow" data-act="sheet-close">Batal</button><button class="btn btn-danger grow" data-act="user-confirm-yes">' + (st === 'ditolak' ? 'Tolak' : 'Nonaktifkan') + '</button></div>');
+    },
+    'user-confirm-yes': () => { closeSheet(); setUserStatus(S.menuUser.email, S.menuUser.status); },
+    'user-role': async el => {
+      busy('Menyimpan…');
+      const r = await api('admin.setRole', { email: el.dataset.email, peran: el.dataset.peran });
+      idle(); toast(r.message, !r.success);
+      if (r.success) { const u = S.users.find(x => x.email === el.dataset.email); if (u) u.peran = el.dataset.peran; renderUsers(); }
+    }
+  };
+
+  function movePage(dir) {
+    closeSheet();
+    const i = S.menuPage, j = i + dir;
+    if (j < 0 || j >= S.pages.length) return;
+    const t = S.pages[i]; S.pages[i] = S.pages[j]; S.pages[j] = t;
+    S.lastPdf = null; renderPages();
+  }
+
+  function doLogout() {
+    setToken(''); S.me = null; S.docs = []; S.pages = []; S.lastPdf = null;
+    if (window.google && google.accounts) google.accounts.id.disableAutoSelect();
+    showLogin('default');
+  }
+
+  document.addEventListener('click', e => {
+    const el = e.target.closest('[data-act]');
+    if (el && ACT[el.dataset.act] && !el.disabled) { e.preventDefault(); ACT[el.dataset.act](el, e); return; }
+    const m = e.target.closest('.mode-tabs [data-mode]'); if (m) { setMode(m.dataset.mode); return; }
+    const p = e.target.closest('#seg-paper [data-paper]'); if (p) { S.paper = p.dataset.paper; setSeg('#seg-paper', 'paper', S.paper); S.lastPdf = null; savePref(); return; }
+    const q = e.target.closest('#seg-quality [data-quality]'); if (q) { S.quality = q.dataset.quality; setSeg('#seg-quality', 'quality', S.quality); S.lastPdf = null; savePref(); return; }
+    const f = e.target.closest('#user-chips [data-filter]'); if (f) { S.userFilter = f.dataset.filter; renderUsers(); }
+  });
+  document.addEventListener('change', e => {
+    if (e.target.dataset.change === 'gallery') { const files = e.target.files; handleGallery(files).finally(() => { e.target.value = ''; }); }
+  });
+  document.addEventListener('input', e => {
+    const k = e.target.dataset.input;
+    if (k === 'doc-search') { S.docQuery = e.target.value; renderDocs(); }
+    if (k === 'brightness' && S.cur) { S.cur.brightness = +e.target.value; renderFilterPreview(); }
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target.id === 'rename-input') ACT['doc-rename-save']();
+    if (e.key === 'Escape' && !$('#sheet').classList.contains('hidden')) closeSheet();
+  });
+  window.addEventListener('resize', () => { if (S.screen === 'crop') layoutCrop(); });
+
+  bindCropHandles();
+  boot();
+
+  // untuk pengujian
+  window.__SD = { applyFilter: applyFilter, warpJS: warpJS, homography: homography, orderPts: orderPts, backgroundMap: backgroundMap };
+})();
