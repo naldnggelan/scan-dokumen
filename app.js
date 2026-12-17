@@ -1147,6 +1147,40 @@
   });
   window.addEventListener('resize', () => { if (S.screen === 'crop') layoutCrop(); });
 
+  // ============================================================
+  // PASANG APLIKASI (PWA)
+  // ============================================================
+  let installPrompt = null;
+  const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  function showInstall(on) { $$('.js-install').forEach(el => el.classList.toggle('hidden', !on || isStandalone())); }
+
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
+  }
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; showInstall(true); });
+  window.addEventListener('appinstalled', () => { installPrompt = null; showInstall(false); toast('Aplikasi terpasang di layar utama.'); });
+  if (isIOS() && !isStandalone()) showInstall(true);
+
+  ACT['install-app'] = async () => {
+    if (installPrompt) {
+      installPrompt.prompt();
+      const r = await installPrompt.userChoice.catch(() => null);
+      installPrompt = null;
+      if (r && r.outcome === 'accepted') showInstall(false);
+      return;
+    }
+    if (isIOS()) {
+      openSheet('Pasang di iPhone / iPad',
+        '<ol class="ios-steps"><li>Buka halaman ini di <b>Safari</b>.</li><li>Ketuk tombol <b>Bagikan</b> (kotak dengan panah ke atas).</li><li>Pilih <b>Tambah ke Layar Utama</b>, lalu <b>Tambah</b>.</li></ol>' +
+        '<button class="btn btn-primary btn-block" data-act="sheet-close">Mengerti</button>');
+      return;
+    }
+    openSheet('Pasang aplikasi',
+      '<ol class="ios-steps"><li>Buka menu browser <b>⋮</b> (kanan atas).</li><li>Pilih <b>Instal aplikasi</b> atau <b>Tambahkan ke layar utama</b>.</li></ol>' +
+      '<button class="btn btn-primary btn-block" data-act="sheet-close">Mengerti</button>');
+  };
+
   bindCropHandles();
   boot();
 
