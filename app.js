@@ -169,10 +169,22 @@
     } catch (e) {
       return { success: false, message: 'Tidak bisa terhubung ke server. Periksa internet Anda.' };
     }
+    if (res && res.nq > 0) scheduleDrain();                 // email antrean dikirim di latar belakang
     if (!res.success && res.code === 'AUTH' && action !== 'auth.google') {
       setToken(''); S.me = null; localStorage.removeItem('sd_me'); localStorage.removeItem('sd_docs'); showLogin('default'); toast(res.message, true);
     }
     return res;
+  }
+  // Kirim email antrean server tanpa membuat pengguna menunggu (maks 3 putaran).
+  let drainTimer = null;
+  function scheduleDrain(n) {
+    clearTimeout(drainTimer);
+    drainTimer = setTimeout(async () => {
+      try {
+        const r = await fetch(CFG.GAS_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'drain', data: {} }) }).then(x => x.json());
+        if (r && r.data && r.data.left > 0 && (n || 0) < 2) scheduleDrain((n || 0) + 1);
+      } catch (e) { /* server akan mengirim lewat pemanas */ }
+    }, 400);
   }
   function setToken(t) { S.token = t; if (t) localStorage.setItem(LS_TOKEN, t); else localStorage.removeItem(LS_TOKEN); }
 
@@ -303,9 +315,17 @@
 
   async function loadDocs() {
     $('#doc-list').innerHTML = '<div class="empty"><div class="spinner" style="margin:0 auto"></div></div>';
-    const r = await api('doc.list', {});
-    if (!r.success) { $('#doc-list').innerHTML = '<div class="empty">' + esc(r.message) + '</div>'; return; }
-    S.docs = r.data || [];
+    const r = await api('app.boot', { _fresh: true });     // 1 panggilan: daftar segar + jumlah pendaftar
+    if (r.success && r.data && r.data.docs) {
+      S.docs = r.data.docs;
+      renderDocs();
+      if (S.me && S.me.peran === 'admin') setAdminBadge(r.data.menunggu || 0);
+      return;
+    }
+    if (!r.success && r.code === 'AUTH') { $('#doc-list').innerHTML = '<div class="empty">' + esc(r.message) + '</div>'; return; }
+    const r2 = await api('doc.list', { _fresh: true });       // cadangan bila server versi lama
+    if (!r2.success) { $('#doc-list').innerHTML = '<div class="empty">' + esc(r2.message) + '</div>'; return; }
+    S.docs = r2.data || [];
     renderDocs();
     if (S.me && S.me.peran === 'admin') api('auth.me', {}).then(m => { if (m.success) setAdminBadge(m.data.menunggu || 0); });
   }
@@ -1102,9 +1122,9 @@
   // ============================================================
   // ADMIN
   // ============================================================
-  async function loadUsers() {
+  async function loadUsers(segar) {
     $('#user-list').innerHTML = '<div class="empty"><div class="spinner" style="margin:0 auto"></div></div>';
-    const r = await api('admin.users', {});
+    const r = await api('admin.users', segar ? { _fresh: true } : {});
     if (!r.success) { $('#user-list').innerHTML = '<div class="empty">' + esc(r.message) + '</div>'; return; }
     S.users = r.data || [];
     setAdminBadge(S.users.filter(u => u.status === 'menunggu').length);
@@ -1159,7 +1179,7 @@
     'open-save': () => { if (S.pages.length) openSave(); else toast('Belum ada halaman yang difoto.'); },
     'open-admin': () => { show('admin'); loadUsers(); },
     'admin-back': () => goHome(),
-    'reload-users': () => loadUsers(),
+    'reload-users': () => loadUsers(true),
 
     'doc-menu': el => {
       const d = S.docs.find(x => x.id === el.dataset.id); if (!d) return;
