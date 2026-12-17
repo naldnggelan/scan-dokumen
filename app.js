@@ -1982,7 +1982,9 @@
 
   /** Siapkan data: abu-abu → ratakan cahaya (hapus bayangan) → tingkat gelap tinta. */
   function sigPrep(src) {
-    const c = downscale(src, 1600), w = c.width, h = c.height;
+    // PNG transparan: tempel dulu di atas putih, agar latar transparan tidak terbaca sebagai tinta hitam
+    const s0 = Math.min(1, 1600 / Math.max(src.width, src.height)), c = newCanvas(src.width * s0, src.height * s0), w = c.width, h = c.height;
+    { const cx = c.getContext('2d'); cx.fillStyle = '#FFFFFF'; cx.fillRect(0, 0, w, h); cx.imageSmoothingQuality = 'high'; cx.drawImage(src, 0, 0, w, h); }
     const px = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data, n = w * h;
     const g = new Float32Array(n);
     for (let i = 0, j = 0; i < n; i++, j += 4) g[i] = 0.299 * px[j] + 0.587 * px[j + 1] + 0.114 * px[j + 2];
