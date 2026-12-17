@@ -452,3 +452,17 @@ h1, h2, p { margin: 0; }
 .menu-grid:has(> :nth-child(7):not(.hidden)) .menu-item .mi { width: 44px; height: 44px; border-radius: 14px; }
 .menu-grid:has(> :nth-child(7):not(.hidden)) .menu-item { font-size: 10px; }
 .sig-foto { position: absolute; left: 6px; bottom: 6px; font-size: 9px; font-weight: 800; background: var(--navy); color: #FFFFFF; padding: 2px 5px; border-radius: 5px; }
+
+/* ============================================================
+   v3.4 · EDIT DOKUMEN TERSIMPAN
+   ============================================================ */
+.edit-banner { display: flex; align-items: center; gap: 12px; background: #FEF3C7; border: 1px solid var(--gold); border-radius: 14px; padding: 12px 14px; color: var(--navy); }
+.edit-banner .grow { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 14px; }
+.edit-banner .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #92400E; }
+.edit-opts { display: flex; flex-direction: column; gap: 10px; margin: 6px 0 14px; }
+.edit-opt { display: flex; align-items: flex-start; gap: 12px; width: 100%; text-align: left; background: var(--bg2); color: var(--text); border: 1px solid var(--line); border-radius: 16px; padding: 14px; }
+.edit-opt .grow { display: flex; flex-direction: column; gap: 4px; font-size: 15px; line-height: 1.45; }
+.edit-opt[aria-pressed="true"] { border: 2px solid var(--navy); padding: 13px; }
+.edit-opt:disabled { opacity: 0.55; }
+.edit-radio { width: 22px; height: 22px; border-radius: 11px; border: 2px solid #94A3B8; box-sizing: border-box; flex-shrink: 0; margin-top: 1px; }
+.edit-opt[aria-pressed="true"] .edit-radio { border: 6px solid var(--navy); }
