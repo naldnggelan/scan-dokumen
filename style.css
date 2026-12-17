@@ -466,3 +466,6 @@ h1, h2, p { margin: 0; }
 .edit-opt:disabled { opacity: 0.55; }
 .edit-radio { width: 22px; height: 22px; border-radius: 11px; border: 2px solid #94A3B8; box-sizing: border-box; flex-shrink: 0; margin-top: 1px; }
 .edit-opt[aria-pressed="true"] .edit-radio { border: 6px solid var(--navy); }
+
+/* v3.4e · tampilan tidak bisa di-zoom (cubit / ketuk 2x) */
+html, body { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }

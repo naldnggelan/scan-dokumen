@@ -2306,6 +2306,10 @@
     }
   });
 
+  // v3.4e · cegah zoom cubit di iPhone (Safari mengabaikan user-scalable=no)
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
+  document.addEventListener('touchmove', e => { if (e.touches.length > 1 || (e.scale && e.scale !== 1)) e.preventDefault(); }, { passive: false });
+
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-act]');
     if (el && ACT[el.dataset.act] && !el.disabled) { e.preventDefault(); ACT[el.dataset.act](el, e); return; }
