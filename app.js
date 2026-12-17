@@ -1932,7 +1932,7 @@
   // ============================================================
   // v3.4 · SCAN TANDA TANGAN — foto kertas → PNG transparan (diproses di HP)
   // ============================================================
-  const SCAN = { stream: null, track: null, torch: false, prep: null, out: null, ink: 'navy', clean: 50, thick: 2, raf: 0, from: 'camera' };
+  const SCAN = { stream: null, track: null, torch: false, prep: null, out: null, ink: 'navy', clean: 50, thick: 2, raf: 0, from: 'camera', home: false };
   const SCAN_INK = { navy: [11, 59, 111], hitam: [15, 23, 42] };
 
   function sigTab(t) {
@@ -2104,17 +2104,20 @@
     show('sig-result');
     $$('#sigres-ink [data-ink]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.ink === SCAN.ink)));
     $('#sigres-clean').value = SCAN.clean; $('#sigres-thick').value = SCAN.thick;
+    $('#sigres-use-label').textContent = SCAN.home ? 'Simpan Tanda Tangan' : 'Simpan & Pakai';
     sigShowResult();
     if (!SCAN.out) toast('Tanda tangan tidak terlihat. Coba foto ulang dengan cahaya lebih terang.', true);
   }
   function sigBackToPad() {
+    if (SCAN.home) { goHome(); return; }
     show('sign-pad');
     sigTab('foto'); renderSavedSigs();
   }
 
   Object.assign(ACT, {
     'sign-tab': el => sigTab(el.dataset.tab),
-    'sigcam-open': () => sigCamOpen(),
+    'sigcam-open': () => { SCAN.home = false; sigCamOpen(); },
+    'sigscan-home': () => { if (!S.me) return; SCAN.home = true; sigCamOpen(); },
     'sigcam-close': () => { sigCamStop(); sigBackToPad(); },
     'sigcam-torch': () => {
       if (!SCAN.track) return; SCAN.torch = !SCAN.torch;
@@ -2150,6 +2153,7 @@
       if (!ttdSimpan(list)) return;
       SCAN.prep = null; SCAN.out = null;
       SIG.sel = sig.id; SIG.dirty = false;
+      if (SCAN.home) { goHome(); toast('Tanda tangan tersimpan. Bisa dipakai saat menyimpan dokumen.'); return; }
       if (!S.pages[S.signPage]) { sigBackToPad(); toast('Tanda tangan tersimpan.'); return; }
       useSig();
     }
@@ -2158,6 +2162,7 @@
     if (e.target.dataset.change !== 'sig-gallery') return;
     const f = e.target.files && e.target.files[0]; e.target.value = '';
     if (!f) return;
+    if (e.target.closest('#sign-photo-pane')) SCAN.home = false;
     sigCamStop();
     blobToCanvas(f).then(c => sigProcess(c, 'gallery')).catch(() => toast('Foto tidak bisa dibuka.', true));
   });
