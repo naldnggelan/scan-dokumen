@@ -223,3 +223,21 @@ h1, h2, p { margin: 0; }
 .install-text span { font-size: 12px; color: var(--muted); }
 .install-go { flex-shrink: 0; height: 36px; padding: 0 14px; border-radius: 18px; background: var(--accent); color: var(--on-accent); font-size: 13px; font-weight: 700; display: flex; align-items: center; }
 .ios-steps { margin: 0; padding-left: 20px; color: var(--text2); line-height: 1.7; }
+
+/* ---------- mode KTP berbingkai ---------- */
+.step-badge { height: 36px; padding: 0 14px; border-radius: 18px; background: var(--accent-soft); color: var(--accent-text); font-size: 13px; font-weight: 700; display: flex; align-items: center; white-space: nowrap; }
+.ktp-guide { position: absolute; inset: 0; pointer-events: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding-bottom: 40px; }
+.ktp-frame { position: relative; width: 86%; max-width: 480px; aspect-ratio: 85.6 / 54; border-radius: 14px; border: 2px solid rgba(255, 255, 255, 0.85); box-shadow: 0 0 0 2000px rgba(0, 0, 0, 0.55); box-sizing: border-box; }
+.ktp-frame .kc { position: absolute; width: 30px; height: 30px; border: 0 solid #2DD4BF; }
+.ktp-frame .tl { left: -4px; top: -4px; border-left-width: 5px; border-top-width: 5px; border-top-left-radius: 16px; }
+.ktp-frame .tr { right: -4px; top: -4px; border-right-width: 5px; border-top-width: 5px; border-top-right-radius: 16px; }
+.ktp-frame .br { right: -4px; bottom: -4px; border-right-width: 5px; border-bottom-width: 5px; border-bottom-right-radius: 16px; }
+.ktp-frame .bl { left: -4px; bottom: -4px; border-left-width: 5px; border-bottom-width: 5px; border-bottom-left-radius: 16px; }
+.ktp-head { position: relative; z-index: 1; text-align: center; padding: 0 16px; }
+.ktp-title { font-size: 20px; font-weight: 700; color: #fff; text-shadow: 0 1px 4px #000; }
+.ktp-sub { font-size: 13px; color: #E2E8F0; margin-top: 4px; text-shadow: 0 1px 4px #000; }
+.opt-row.hidden + .opt-row { border-top: none; }
+.top-bar .pill-btn { white-space: nowrap; }
+#scr-camera .top-bar { gap: 6px; }
+#scr-camera .step-badge { padding: 0 10px; font-size: 12px; }
+#btn-ktp-skip { padding: 0 12px; }

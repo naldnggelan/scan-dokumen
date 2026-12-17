@@ -39,6 +39,7 @@
     pages: [], cur: null, queue: [],
     filterId: pref.filterId || 'ajaib', brightness: 0,
     paper: pref.paper || 'A4', quality: pref.quality || 'standar', ocr: !!pref.ocr,
+    ktpFrame: pref.ktpFrame !== false, ktpSide: 'depan',
     screen: 'loading', histPushed: false, lastPdf: null
   };
 
@@ -49,7 +50,7 @@
   // UTILITAS
   // ============================================================
   function readJSON(k, def) { try { return JSON.parse(localStorage.getItem(k)) || def; } catch (e) { return def; } }
-  function savePref() { localStorage.setItem(LS_PREF, JSON.stringify({ filterId: S.filterId, paper: S.paper, quality: S.quality, ocr: S.ocr })); }
+  function savePref() { localStorage.setItem(LS_PREF, JSON.stringify({ filterId: S.filterId, paper: S.paper, quality: S.quality, ocr: S.ocr, ktpFrame: S.ktpFrame })); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
   function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
   function nextFrame() { return new Promise(r => requestAnimationFrame(() => setTimeout(r, 0))); }
@@ -410,7 +411,7 @@
       if (caps.focusMode && caps.focusMode.indexOf('continuous') !== -1) track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
       $('#btn-torch').classList.toggle('hidden', !caps.torch);
       torchOn = false; $('#btn-torch').setAttribute('aria-pressed', 'false');
-      camHint('Arahkan kamera ke dokumen');
+      camHint(S.mode === 'ktp' ? 'Masukkan kartu ke dalam bingkai' : 'Arahkan kamera ke dokumen');
       lastQuad = null; stable = 0;
       clearInterval(detectTimer); detectTimer = setInterval(detectTick, 400);
     } catch (e) {
@@ -428,6 +429,25 @@
   function setMode(m) {
     S.mode = m;
     $$('.mode-tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.mode === m)));
+    updateKtpUI();
+  }
+  /** Tampilan bingkai KTP di kamera: judul sisi, langkah, tombol Lewati. */
+  function updateKtpUI() {
+    const on = S.mode === 'ktp', belakang = S.ktpSide === 'belakang';
+    $('#ktp-guide').classList.toggle('hidden', !on);
+    $('#ktp-step').classList.toggle('hidden', !on);
+    $('#btn-ktp-skip').classList.toggle('hidden', !(on && belakang));
+    $('#ktp-step').textContent = 'Langkah ' + (belakang ? 2 : 1) + ' dari 2';
+    $('#ktp-title').textContent = belakang ? 'Balik kartu: sisi BELAKANG' : 'Sisi DEPAN KTP';
+  }
+  /** Posisi bingkai KTP di layar → koordinat pada foto (canvas c). */
+  function ktpFrameQuad(c) {
+    const v = $('#cam-video'), vf = $('#viewfinder').getBoundingClientRect(), fr = $('#ktp-frame').getBoundingClientRect();
+    if (!v.videoWidth || !fr.width) return null;
+    const s = Math.max(vf.width / v.videoWidth, vf.height / v.videoHeight);
+    const ox = (vf.width - v.videoWidth * s) / 2, oy = (vf.height - v.videoHeight * s) / 2;
+    const toC = (px, py) => ({ x: ((px - vf.left - ox) / s) / v.videoWidth * c.width, y: ((py - vf.top - oy) / s) / v.videoHeight * c.height });
+    return [toC(fr.left, fr.top), toC(fr.right, fr.top), toC(fr.right, fr.bottom), toC(fr.left, fr.bottom)];
   }
   function updateCamCount() {
     const n = S.pages.length, c = $('#cam-count');
@@ -447,7 +467,7 @@
     drawOverlay(q, detCanvas.width, detCanvas.height);
     if (!q || quadArea(q) < detCanvas.width * detCanvas.height * 0.18) {
       stable = 0; lastQuad = null;
-      camHint(q && S.mode === 'ktp' ? 'Dekatkan kartu sampai memenuhi layar' : S.autoCapture ? 'Arahkan kamera ke dokumen' : 'Ketuk tombol putih untuk memotret');
+      camHint(S.mode === 'ktp' ? (q ? 'Dekatkan kartu sampai pas di bingkai' : 'Masukkan kartu ke dalam bingkai') : S.autoCapture ? 'Arahkan kamera ke dokumen' : 'Ketuk tombol putih untuk memotret');
       return;
     }
     const diag = Math.hypot(detCanvas.width, detCanvas.height);
@@ -495,9 +515,13 @@
     let quad = detectOnLarge(c);
     const sameRatio = Math.abs(c.width / c.height - vidRatio) < 0.03;
     if (!quad && sameRatio && lastQuadRel && stable >= 1) quad = lastQuadRel.map(p => ({ x: p.x * c.width, y: p.y * c.height }));
+    if (S.mode === 'ktp') {                                // KTP: pakai bingkai bila deteksi tidak cocok dengan bingkai
+      const fq = ktpFrameQuad(c);
+      if (fq) { const fa = quadArea(fq); if (!quad || quadArea(quad) < fa * 0.45 || quadArea(quad) > fa * 2.2) quad = fq; }
+    }
     if (!quad) quad = S.mode === 'ktp' ? insetQuad(c, 0.2) : insetQuad(c, 0.04);
     capturing = false; stable = 0; lastQuadRel = null;
-    S.cur = { src: c, quad: quad, ktp: S.mode === 'ktp', origin: 'camera', editIndex: -1 };
+    S.cur = { src: c, quad: quad, ktp: S.mode === 'ktp', side: S.mode === 'ktp' ? S.ktpSide : '', origin: 'camera', editIndex: -1 };
     openCrop();
   }
 
@@ -530,7 +554,9 @@
       try {
         const bmp = await blobToCanvas(f);
         const c = downscale(bmp, MAX_SRC);
-        items.push({ src: c, quad: (ready && detectOnLarge(c)) || insetQuad(c, 0.02), ktp: S.mode === 'ktp' && S.screen === 'camera', origin: 'gallery', editIndex: -1 });
+        const isKtp = S.mode === 'ktp' && S.screen === 'camera';
+        const side = isKtp ? ((items.length % 2 === 0) === (S.ktpSide === 'depan') ? 'depan' : 'belakang') : '';
+        items.push({ src: c, quad: (ready && detectOnLarge(c)) || insetQuad(c, 0.02), ktp: isKtp, side: side, origin: 'gallery', editIndex: -1 });
       } catch (e) { toast('Ada foto yang tidak bisa dibuka.', true); }
     }
     idle();
@@ -852,7 +878,7 @@
     const [fullBlob, srcBlob] = await Promise.all([canvasToBlob(full, 'image/jpeg', 0.92), canvasToBlob(cur.src, 'image/jpeg', 0.9)]);
     const page = {
       id: uid(), fullBlob: fullBlob, srcBlob: srcBlob, quad: cur.quad.map(p => ({ x: p.x, y: p.y })),
-      ktp: cur.ktp, filterId: cur.filterId, brightness: cur.brightness, w: full.width, h: full.height,
+      ktp: cur.ktp, side: cur.side || '', filterId: cur.filterId, brightness: cur.brightness, w: full.width, h: full.height,
       thumbUrl: downscale(full, 320).toDataURL('image/jpeg', 0.75)
     };
     if (!cur.ktp) { S.filterId = cur.filterId; savePref(); }
@@ -861,6 +887,12 @@
     idle();
     if (S.queue && S.queue.length) { S.cur = S.queue.shift(); openCrop(); return; }
     S.cur = null;
+    if (cur.ktp && cur.origin === 'camera' && cur.editIndex < 0 && cur.side === 'depan') {   // KTP: lanjut ke sisi belakang
+      S.ktpSide = 'belakang';
+      openCamera();
+      return;
+    }
+    if (cur.ktp) S.ktpSide = 'depan';
     openSave();
   }
 
@@ -874,6 +906,8 @@
     setSeg('#seg-paper', 'paper', S.paper);
     setSeg('#seg-quality', 'quality', S.quality);
     $('#ocr-toggle').setAttribute('aria-checked', String(S.ocr));
+    $('#ktp-frame-row').classList.toggle('hidden', !S.pages.some(p => p.ktp));
+    $('#ktp-frame-toggle').setAttribute('aria-checked', String(S.ktpFrame));
   }
   function setSeg(sel, key, val) { $$(sel + ' button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset[key] === val))); }
 
@@ -884,7 +918,7 @@
     ).join('') + '<button class="page-add" data-act="scan-more" aria-label="Tambah halaman"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>';
   }
 
-  function pdfKey() { return JSON.stringify([S.pages.map(p => p.id), S.paper, S.quality, S.ocr]); }
+  function pdfKey() { return JSON.stringify([S.pages.map(p => p.id), S.paper, S.quality, S.ocr, S.ktpFrame]); }
 
   async function buildPdf() {
     if (S.lastPdf && S.lastPdf.key === pdfKey()) return S.lastPdf.blob;
@@ -931,9 +965,10 @@
           const c = downscale(await blobToCanvas(p.fullBlob), isKtp ? Math.min(Q.max, 1200) : Q.max);
           const data = c.toDataURL('image/jpeg', Q.q);
           let X, Y, Wm, Hm;
-          if (isKtp) { Wm = 85.6; Hm = 54; X = (pw - Wm) / 2; Y = 25 + j * (Hm + 18); }
+          if (isKtp) { Wm = 85.6; Hm = 54; X = (pw - Wm) / 2; Y = 28 + j * (Hm + 24); }
           else { const s = Math.min(pw / c.width, ph / c.height); Wm = c.width * s; Hm = c.height * s; X = (pw - Wm) / 2; Y = (ph - Hm) / 2; }
           doc.addImage(data, 'JPEG', X, Y, Wm, Hm, undefined, 'FAST');
+          if (isKtp) drawKtpFrame(doc, X, Y, Wm, Hm, p.side || (j ? 'belakang' : 'depan'));
           if (worker) {
             const r = await worker.recognize(c);
             addTextLayer(doc, r.data, X, Y, Wm / c.width);
@@ -946,6 +981,21 @@
     const blob = doc.output('blob');
     S.lastPdf = { key: pdfKey(), blob: blob };
     return blob;
+  }
+
+  /** Bingkai KTP di PDF: tepi hitam tipis, garis potong putus-putus, label sisi. */
+  function drawKtpFrame(doc, X, Y, W, H, side) {
+    doc.setDrawColor(17, 24, 39); doc.setLineWidth(0.35);
+    doc.roundedRect(X, Y, W, H, 3.2, 3.2, 'S');
+    if (!S.ktpFrame) return;
+    const g = 3.5;
+    doc.setDrawColor(156, 163, 175); doc.setLineWidth(0.25);
+    if (doc.setLineDashPattern) doc.setLineDashPattern([1.2, 1.2], 0);
+    doc.roundedRect(X - g, Y - g, W + g * 2, H + g * 2, 5, 5, 'S');
+    if (doc.setLineDashPattern) doc.setLineDashPattern([], 0);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(107, 114, 128);
+    doc.text(side === 'belakang' ? 'SISI BELAKANG' : 'SISI DEPAN', X + W / 2, Y + H + g + 4, { align: 'center', charSpace: 0.4 });
+    doc.setTextColor(0, 0, 0); doc.setDrawColor(0, 0, 0);
   }
 
   function addTextLayer(doc, data, X, Y, mmPerPx) {
@@ -1098,7 +1148,9 @@
     'saved-download': () => { closeSheet(); if (S.justSaved) downloadBlob(S.justSaved.blob, S.justSaved.nama); },
 
     // kamera
-    'cam-close': () => { stopCamera(); if (S.pages.length) openSave(); else goHome(); },
+    'cam-close': () => { stopCamera(); S.ktpSide = 'depan'; if (S.pages.length) openSave(); else goHome(); },
+    'ktp-skip': () => { stopCamera(); S.ktpSide = 'depan'; if (S.pages.length) openSave(); else goHome(); },
+    'ktp-frame-toggle': el => { S.ktpFrame = !S.ktpFrame; el.setAttribute('aria-checked', String(S.ktpFrame)); S.lastPdf = null; savePref(); },
     'torch': async () => {
       if (!track) return; torchOn = !torchOn;
       try { await track.applyConstraints({ advanced: [{ torch: torchOn }] }); } catch (e) { torchOn = false; }
@@ -1155,7 +1207,7 @@
       const p = S.pages[S.menuPage], src = await blobToCanvas(p.srcBlob);
       idle();
       S.queue = [];
-      S.cur = { src: src, quad: p.quad.map(q => ({ x: q.x, y: q.y })), ktp: p.ktp, origin: 'edit', editIndex: S.menuPage, filterId: p.filterId, brightness: p.brightness };
+      S.cur = { src: src, quad: p.quad.map(q => ({ x: q.x, y: q.y })), ktp: p.ktp, side: p.side || '', origin: 'edit', editIndex: S.menuPage, filterId: p.filterId, brightness: p.brightness };
       openCrop();
     },
     'ocr-toggle': el => { S.ocr = !S.ocr; el.setAttribute('aria-checked', String(S.ocr)); savePref(); },
@@ -1197,7 +1249,7 @@
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-act]');
     if (el && ACT[el.dataset.act] && !el.disabled) { e.preventDefault(); ACT[el.dataset.act](el, e); return; }
-    const m = e.target.closest('.mode-tabs [data-mode]'); if (m) { setMode(m.dataset.mode); return; }
+    const m = e.target.closest('.mode-tabs [data-mode]'); if (m) { if (m.dataset.mode !== S.mode) S.ktpSide = 'depan'; setMode(m.dataset.mode); return; }
     const p = e.target.closest('#seg-paper [data-paper]'); if (p) { S.paper = p.dataset.paper; setSeg('#seg-paper', 'paper', S.paper); S.lastPdf = null; savePref(); return; }
     const q = e.target.closest('#seg-quality [data-quality]'); if (q) { S.quality = q.dataset.quality; setSeg('#seg-quality', 'quality', S.quality); S.lastPdf = null; savePref(); return; }
     const f = e.target.closest('#user-chips [data-filter]'); if (f) { S.userFilter = f.dataset.filter; renderUsers(); }

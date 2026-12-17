@@ -121,7 +121,9 @@
     <button class="icon-btn" data-act="cam-close" aria-label="Tutup kamera">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
     </button>
+    <span id="ktp-step" class="step-badge hidden">Langkah 1 dari 2</span>
     <div class="row gap8">
+      <button id="btn-ktp-skip" class="pill-btn hidden" data-act="ktp-skip">Lewati</button>
       <button id="btn-torch" class="icon-btn hidden" data-act="torch" aria-label="Lampu kilat" aria-pressed="false">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>
       </button>
@@ -131,6 +133,10 @@
   <div class="viewfinder" id="viewfinder">
     <video id="cam-video" playsinline muted autoplay></video>
     <canvas id="cam-overlay"></canvas>
+    <div id="ktp-guide" class="ktp-guide hidden">
+      <div class="ktp-head"><div id="ktp-title" class="ktp-title">Sisi DEPAN KTP</div><div class="ktp-sub">Masukkan kartu tepat di dalam bingkai</div></div>
+      <div id="ktp-frame" class="ktp-frame" aria-hidden="true"><span class="kc tl"></span><span class="kc tr"></span><span class="kc br"></span><span class="kc bl"></span></div>
+    </div>
     <div id="cam-hint" class="cam-hint">Arahkan kamera ke dokumen</div>
     <div id="cam-flash" class="cam-flash"></div>
   </div>
@@ -244,6 +250,13 @@
     </div>
 
     <div class="opt-card">
+      <div class="opt-row hidden" id="ktp-frame-row">
+        <div>
+          <div class="opt-title">Garis potong &amp; label KTP</div>
+          <div class="muted small">Garis putus-putus + tulisan Sisi Depan/Belakang</div>
+        </div>
+        <button id="ktp-frame-toggle" class="switch" role="switch" aria-checked="true" aria-label="Garis potong dan label KTP" data-act="ktp-frame-toggle"><span></span></button>
+      </div>
       <div class="opt-row">
         <div>
           <div class="opt-title">Kenali teks (OCR)</div>
