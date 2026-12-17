@@ -170,7 +170,7 @@
       return { success: false, message: 'Tidak bisa terhubung ke server. Periksa internet Anda.' };
     }
     if (!res.success && res.code === 'AUTH' && action !== 'auth.google') {
-      setToken(''); S.me = null; showLogin('default'); toast(res.message, true);
+      setToken(''); S.me = null; localStorage.removeItem('sd_me'); localStorage.removeItem('sd_docs'); showLogin('default'); toast(res.message, true);
     }
     return res;
   }
@@ -179,22 +179,52 @@
   // ============================================================
   // LOGIN
   // ============================================================
+  const LS_CFG = 'sd_cfg', LS_ME = 'sd_me', LS_DOCS = 'sd_docs';
+  function cfgApply(c) { if (c) { S.clientId = c.googleClientId || ''; S.maksUploadMb = c.maksUploadMb || 30; } }
+
   async function boot() {
     if (!CFG.GAS_URL || /GANTI|XXXX/.test(CFG.GAS_URL)) {
       showLogin('default'); loginError('Konfigurasi belum lengkap: isi GAS_URL di config.js dengan URL Web App Apps Script.');
       return;
     }
-    try {
-      const r = await fetch(CFG.GAS_URL + '?action=auth.config');
-      const j = await r.json();
-      if (j.success) { S.clientId = j.data.googleClientId || ''; S.maksUploadMb = j.data.maksUploadMb || 30; }
-    } catch (e) { /* ditangani di bawah */ }
+    // Konfigurasi login: pakai salinan tersimpan, perbarui di belakang layar
+    cfgApply(readJSON(LS_CFG, null));
+    const cfgFetch = fetch(CFG.GAS_URL + '?action=auth.config').then(r => r.json())
+      .then(j => { if (j.success) { cfgApply(j.data); localStorage.setItem(LS_CFG, JSON.stringify(j.data)); } })
+      .catch(() => {});
 
     if (S.token) {
-      const r = await api('auth.me', {});
-      if (r.success) { enterHome(r.data); return; }
+      const me = readJSON(LS_ME, null);
+      if (me) {                                    // buka instan dari data terakhir, segarkan di belakang layar
+        enterHome({ me: me, menunggu: 0 }, readJSON(LS_DOCS, []));
+        refreshBoot();
+        return;
+      }
+      if (await refreshBoot(true)) return;         // belum ada data tersimpan: tunggu sekali
+      if (!S.token) return;                        // sesi berakhir: layar login sudah ditampilkan
     }
+    if (!S.clientId) await cfgFetch;
     showLogin('default');
+  }
+
+  /** Satu panggilan: profil + dokumen + jumlah pendaftar. Cadangan: cara lama bila backend belum diperbarui. */
+  async function refreshBoot(first) {
+    let r = await api('app.boot', {});
+    if (!r.success && /tidak dikenal/i.test(r.message || '')) {
+      const m = await api('auth.me', {});
+      if (!m.success) return false;
+      const dl = await api('doc.list', {});
+      r = { success: true, data: { me: m.data.me, menunggu: m.data.menunggu || 0, docs: dl.success ? dl.data : null } };
+    }
+    if (!r.success) return false;
+    localStorage.setItem(LS_ME, JSON.stringify(r.data.me));
+    if (first || ['loading', 'login'].indexOf(S.screen) !== -1) { enterHome(r.data, r.data.docs || []); return true; }
+    S.me = r.data.me;
+    $('#me-nama').textContent = S.me.nama || S.me.email;
+    $('#btn-admin').classList.toggle('hidden', S.me.peran !== 'admin');
+    setAdminBadge(r.data.menunggu || 0);
+    if (r.data.docs) { S.docs = r.data.docs; renderDocs(); }
+    return true;
   }
 
   function loginError(msg) { const e = $('#login-error'); e.textContent = msg || ''; e.classList.toggle('hidden', !msg); }
@@ -243,14 +273,15 @@
   // ============================================================
   // BERANDA & DOKUMEN
   // ============================================================
-  function enterHome(data) {
+  function enterHome(data, docs) {
     S.me = data.me;
+    localStorage.setItem(LS_ME, JSON.stringify(S.me));
     $('#me-nama').textContent = S.me.nama || S.me.email;
     const foto = $('#me-foto'); if (S.me.foto) foto.src = S.me.foto; else foto.removeAttribute('src');
     $('#btn-admin').classList.toggle('hidden', S.me.peran !== 'admin');
     setAdminBadge(data.menunggu || 0);
     goHome();
-    loadDocs();
+    if (docs) { S.docs = docs; renderDocs(); } else loadDocs();
   }
   function setAdminBadge(n) { const b = $('#admin-badge'); b.textContent = n; b.classList.toggle('hidden', !n); }
   function goHome() { show('home'); updateDraftBanner(); }
@@ -269,6 +300,7 @@
   }
 
   function renderDocs() {
+    try { localStorage.setItem(LS_DOCS, JSON.stringify(S.docs.slice(0, 300))); } catch (e) { /* penuh: abaikan */ }
     const q = S.docQuery.trim().toLowerCase();
     const list = S.docs.filter(d => !q || d.nama.toLowerCase().indexOf(q) !== -1);
     if (!list.length) {
@@ -1242,6 +1274,7 @@
 
   function doLogout() {
     setToken(''); S.me = null; S.docs = []; S.pages = []; S.lastPdf = null;
+    localStorage.removeItem(LS_ME); localStorage.removeItem(LS_DOCS);
     if (window.google && google.accounts) google.accounts.id.disableAutoSelect();
     showLogin('default');
   }
