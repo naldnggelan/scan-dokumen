@@ -40,7 +40,8 @@
     filterId: pref.filterId || 'ajaib', brightness: 0,
     paper: pref.paper || 'A4', quality: pref.quality || 'standar', ocr: !!pref.ocr,
     ktpFrame: pref.ktpFrame !== false, ktpSide: 'depan',
-    screen: 'loading', histPushed: false, lastPdf: null
+    screen: 'loading', histPushed: false, lastPdf: null,
+    folderFilter: 'Semua', saveFolder: null, mergeSel: [], mergeFolder: 'Semua', afterDrive: null, signPage: 0
   };
 
   const $ = (s, r) => (r || document).querySelector(s);
@@ -147,7 +148,7 @@
     if (!$('#sheet').classList.contains('hidden')) { closeSheet(); }
     else if (!$('#busy').classList.contains('hidden')) { /* sedang proses: abaikan */ }
     else {
-      const back = { camera: 'cam-close', crop: 'crop-back', filter: 'filter-back', save: 'save-back', admin: 'admin-back' }[S.screen];
+      const back = { camera: 'cam-close', crop: 'crop-back', filter: 'filter-back', save: 'save-back', admin: 'admin-back', 'sign-pad': 'sign-pad-back', 'sign-place': 'sign-place-done', merge: 'merge-back' }[S.screen];
       if (back) ACT[back]();
     }
     if (['home', 'login', 'loading'].indexOf(S.screen) === -1 && !S.histPushed) { history.pushState({ sd: 1 }, ''); S.histPushed = true; }
@@ -338,16 +339,17 @@
     $('#st-pages').textContent = S.docs.reduce((a, d) => a + (Number(d.halaman) || 0), 0);
     $('#st-month').textContent = S.docs.filter(d => { const t = new Date(d.dibuat); return t.getFullYear() === now.getFullYear() && t.getMonth() === now.getMonth(); }).length;
     const q = S.docQuery.trim().toLowerCase();
-    const list = S.docs.filter(d => !q || d.nama.toLowerCase().indexOf(q) !== -1);
+    renderFolderChips();
+    const list = S.docs.filter(d => (!q || d.nama.toLowerCase().indexOf(q) !== -1) && (S.folderFilter === 'Semua' || folderOf(d) === S.folderFilter));
     if (!list.length) {
-      $('#doc-list').innerHTML = '<div class="empty">' + (S.docs.length ? 'Tidak ada dokumen yang cocok.' : 'Belum ada dokumen.<br>Ketuk <b>Scan Baru</b> untuk mulai.') + '</div>';
+      $('#doc-list').innerHTML = '<div class="empty">' + (S.docs.length ? (S.folderFilter !== 'Semua' && !q ? 'Folder ' + esc(S.folderFilter) + ' masih kosong.' : 'Tidak ada dokumen yang cocok.') : 'Belum ada dokumen.<br>Ketuk <b>Scan</b> untuk mulai.') + '</div>';
       return;
     }
     $('#doc-list').innerHTML = list.map(d =>
       '<button class="doc-item" data-act="doc-menu" data-id="' + esc(d.id) + '">' +
         '<span class="doc-bar' + (/ktp|kartu/i.test(d.nama) ? ' gold' : '') + '" aria-hidden="true"></span>' +
         '<span class="doc-meta"><span class="doc-name" style="display:block">' + esc(d.nama.replace(/\.pdf$/i, '')) + '</span>' +
-        '<span class="doc-sub" style="display:block">' + esc(fmtDate(d.dibuat)) + ' · ' + d.halaman + ' halaman · ' + fmtSize(d.ukuranKb) + (d.ocr ? '<span class="tag">OCR</span>' : '') + '</span></span>' +
+        '<span class="doc-sub" style="display:block">' + esc(fmtDate(d.dibuat)) + ' · ' + d.halaman + ' halaman · ' + fmtSize(d.ukuranKb) + '<span class="ftag">' + esc(folderOf(d)) + '</span>' + (d.ocr ? '<span class="tag">OCR</span>' : '') + '</span></span>' +
         (d.lokasi === 'drive' ? '<span class="doc-tag drive">' + icCloud(11) + 'Drive saya</span>' : '<span class="doc-tag arsip">Arsip aplikasi</span>') +
       '</button>'
     ).join('');
@@ -953,6 +955,7 @@
       thumbUrl: downscale(full, 320).toDataURL('image/jpeg', 0.75)
     };
     if (!cur.ktp) { S.filterId = cur.filterId; savePref(); }
+    if (cur.editIndex >= 0 && S.pages[cur.editIndex] && S.pages[cur.editIndex].ttd) page.ttd = S.pages[cur.editIndex].ttd;   // tanda tangan ikut
     if (cur.editIndex >= 0) S.pages[cur.editIndex] = page; else S.pages.push(page);
     S.lastPdf = null;
     idle();
@@ -972,6 +975,9 @@
   // ============================================================
   function openSave() {
     show('save');
+    if (!S.saveFolder) S.saveFolder = saranFolder();
+    renderFolderGrid();
+    renderSignCard();
     updateDriveUI();
     if (!$('#file-name').value) $('#file-name').value = defaultName();
     renderPages();
@@ -986,11 +992,13 @@
   function renderPages() {
     $('#save-count').textContent = S.pages.length;
     $('#pages-grid').innerHTML = S.pages.map((p, i) =>
-      '<button class="page-tile" data-act="page-menu" data-i="' + i + '" aria-label="Halaman ' + (i + 1) + '"><img src="' + p.thumbUrl + '" alt=""><span class="no">' + (i + 1) + '</span>' + (p.ktp ? '<span class="kt">KTP</span>' : '') + '</button>'
-    ).join('') + '<button class="page-add" data-act="scan-more" aria-label="Tambah halaman"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>';
+      '<button class="page-tile" data-act="page-menu" data-i="' + i + '" aria-label="Halaman ' + (i + 1) + '"><img src="' + p.thumbUrl + '" alt=""><span class="no">' + (i + 1) + '</span>' + (p.ktp ? '<span class="kt">KTP</span>' : '') + (p.origin === 'pdf' ? '<span class="pdf">PDF</span>' : '') + (p.ttd && p.ttd.length ? '<span class="ttd">TTD</span>' : '') + '</button>'
+    ).join('') + '<button class="page-add" data-act="scan-more" aria-label="Tambah halaman dari kamera"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>' +
+      '<label class="page-add small-add" aria-label="Tambah halaman dari PDF">+ PDF<input type="file" accept="application/pdf,.pdf" class="hidden" data-change="import-pdf"></label>' +
+      '<label class="page-add small-add" aria-label="Tambah halaman dari galeri">+ Galeri<input type="file" accept="image/*" multiple class="hidden" data-change="gallery"></label>';
   }
 
-  function pdfKey() { return JSON.stringify([S.pages.map(p => p.id), S.paper, S.quality, S.ocr, S.ktpFrame]); }
+  function pdfKey() { return JSON.stringify([S.pages.map(p => p.id + (p.ttd && p.ttd.length ? ':' + p.ttd.map(t => [t.sid, t.x, t.y, t.w].join(',')).join(';') : '')), S.paper, S.quality, S.ocr, S.ktpFrame]); }
 
   async function buildPdf() {
     if (S.lastPdf && S.lastPdf.key === pdfKey()) return S.lastPdf.blob;
@@ -1040,6 +1048,7 @@
           if (isKtp) { Wm = 85.6; Hm = 54; X = (pw - Wm) / 2; Y = 28 + j * (Hm + 24); }
           else { const s = Math.min(pw / c.width, ph / c.height); Wm = c.width * s; Hm = c.height * s; X = (pw - Wm) / 2; Y = (ph - Hm) / 2; }
           doc.addImage(data, 'JPEG', X, Y, Wm, Hm, undefined, 'FAST');
+          (p.ttd || []).forEach(t => doc.addImage(t.data, 'PNG', X + t.x * Wm, Y + t.y * Hm, t.w * Wm, t.w * Wm / t.ar, undefined, 'FAST'));   // tanda tangan
           if (isKtp) drawKtpFrame(doc, X, Y, Wm, Hm, p.side || (j ? 'belakang' : 'depan'));
           if (worker) {
             const r = await worker.recognize(c);
@@ -1095,7 +1104,7 @@
   async function savePdf() {
     if (!S.pages.length) { toast('Belum ada halaman.', true); return; }
     if (!driveTokenValid()) {                          // izin diminta langsung dari klik (jendela Google)
-      if (!driveInfo()) { openDriveIntro(); return; }   // pertama kali: penjelasan dulu
+      if (!driveInfo()) { S.afterDrive = null; openDriveIntro(); return; }   // pertama kali: penjelasan dulu
       try { await driveRequestToken(); } catch (e) { toast(e.message, true); return; }
     }
     let blob;
@@ -1103,10 +1112,11 @@
     catch (e) { idle(); toast('Gagal menyusun PDF: ' + e.message, true); return; }
     if (blob.size > S.maksUploadMb * 1024 * 1024) { idle(); toast('PDF ' + fmtSize(blob.size / 1024) + ' melebihi batas ' + S.maksUploadMb + ' MB. Pilih kualitas Standar.', true); return; }
     const nama = currentFileName();
+    const folderNama = S.saveFolder || 'Lainnya';
     let f;
     try {
       busy('Menyiapkan folder di Google Drive Anda…', 0);
-      const folder = await driveFolder();
+      const folder = await driveSubfolder(folderNama);
       busy('Mengunggah ke Google Drive Anda…', 0);
       f = await driveUpload(blob, nama, folder, p => busy('Mengunggah ke Google Drive Anda…', Math.round(p * 100)));
     } catch (e) {
@@ -1114,21 +1124,25 @@
     }
     busy('Mencatat di riwayat…', 100);
     const r = await api('doc.register', {
-      driveId: f.id, nama: f.name || nama, halaman: S.pages.length, ocr: S.ocr, kertas: S.paper, ukuranKb: Math.round(blob.size / 1024)
+      driveId: f.id, nama: f.name || nama, halaman: S.pages.length, ocr: S.ocr, kertas: S.paper, ukuranKb: Math.round(blob.size / 1024), folder: folderNama
     });
     idle();
     const doc = r.success ? r.data : { id: '', nama: f.name || nama, halaman: S.pages.length, lokasi: 'drive', driveId: f.id };
     if (r.success) S.docs.unshift(r.data);
     else toast('PDF sudah tersimpan di Google Drive Anda, tapi belum tercatat di riwayat: ' + r.message, true);
-    const done = { blob: blob, nama: doc.nama, driveId: f.id };
     const halaman = S.pages.length;
-    S.pages = []; S.lastPdf = null; S.queue = [];
+    try { localStorage.setItem(LS_LASTFOLDER, folderNama); } catch (e) { /* abaikan */ }
+    S.pages = []; S.lastPdf = null; S.queue = []; S.saveFolder = null;
     $('#file-name').value = '';
     goHome(); renderDocs();
+    showSaved({ blob: blob, nama: doc.nama, driveId: f.id }, halaman, folderNama);
+  }
+  /** Kartu "Tersimpan di Google Drive Anda" (dipakai simpan & gabung). */
+  function showSaved(done, halaman, folderNama) {
     S.justSaved = done;
     openSheet('Tersimpan di Google Drive Anda ✓',
       '<div class="saved-card"><span class="doc-bar" aria-hidden="true"></span><div class="grow"><b>' + esc(done.nama) + '</b><div class="muted small">' +
-      halaman + ' halaman · ' + fmtSize(blob.size / 1024) + ' · Drive Saya › Scan Dokumen</div></div></div>' +
+      halaman + ' halaman · ' + fmtSize(done.blob.size / 1024) + ' · Drive Saya › Scan Dokumen › ' + esc(folderNama) + '</div></div></div>' +
       '<button class="btn btn-primary btn-block" data-act="saved-open-drive">Buka di Google Drive</button>' +
       '<div class="row gap10"><button class="btn btn-ghost grow" data-act="saved-share">Bagikan</button><button class="btn btn-ghost grow" data-act="sheet-close">Selesai</button></div>');
   }
@@ -1149,6 +1163,7 @@
     $('#drive-title').textContent = info ? 'Google Drive Anda' : 'Simpan ke Google Drive Anda';
     $('#drive-sub').textContent = info ? email : 'Belum terhubung — izin diminta saat menyimpan';
     $('#drive-path').classList.toggle('hidden', !info);
+    $('#drive-path-folder').textContent = S.saveFolder || 'Lainnya';
     $('#drive-ok').classList.toggle('hidden', !info);
     $('#drive-banner').classList.toggle('hidden', !info);
     $('#drive-banner-sub').textContent = email + ' · folder Scan Dokumen';
@@ -1204,7 +1219,29 @@
       if (!r.ok) throw new Error('Gagal membuat folder di Google Drive (' + r.status + ').');
       id = (await r.json()).id;
     }
-    setDriveInfo({ email: S.me.email, folderId: id });
+    setDriveInfo({ email: S.me.email, folderId: id, sub: (info && info.folderId === id && info.sub) || {} });
+    return id;
+  }
+  /** Subfolder (Surat, KTP, …) di dalam folder "Scan Dokumen" milik pengguna. */
+  async function driveSubfolder(nama) {
+    const root = await driveFolder();
+    const info = driveInfo() || {}, sub = info.sub || {};
+    if (sub[nama]) {
+      const r = await gfetch(DRIVE_API + '/' + encodeURIComponent(sub[nama]) + '?fields=id,trashed');
+      if (r.ok) { const j = await r.json(); if (!j.trashed) return sub[nama]; }
+    }
+    const qn = nama.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const q = encodeURIComponent("name='" + qn + "' and mimeType='application/vnd.google-apps.folder' and '" + root + "' in parents and trashed=false");
+    let r = await gfetch(DRIVE_API + '?q=' + q + '&spaces=drive&pageSize=1&fields=files(id)');
+    let id = r.ok ? (((await r.json()).files || [])[0] || {}).id : '';
+    if (!id) {
+      r = await gfetch(DRIVE_API + '?fields=id', { method: 'POST', headers: { 'Content-Type': 'application/json; charset=UTF-8' }, body: JSON.stringify({ name: nama, mimeType: 'application/vnd.google-apps.folder', parents: [root] }) });
+      if (!r.ok) throw new Error('Gagal membuat folder ' + nama + ' di Google Drive (' + r.status + ').');
+      id = (await r.json()).id;
+    }
+    const now = driveInfo() || { email: S.me.email, folderId: root };
+    now.sub = Object.assign({}, now.sub || {}); now.sub[nama] = id;
+    setDriveInfo(now);
     return id;
   }
   /** Unggah PDF ke Drive pengguna (resumable + progres; cadangan: multipart). */
@@ -1333,8 +1370,9 @@
 
     'drive-connect': () => {
       driveRequestToken().then(() => {             // jendela izin Google (langsung dari klik)
-        setDriveInfo({ email: S.me.email, folderId: '' });
-        closeSheet(); savePdf();
+        if (!driveInfo()) setDriveInfo({ email: S.me.email, folderId: '' });
+        closeSheet();
+        const lanjut = S.afterDrive || savePdf; S.afterDrive = null; lanjut();
       }).catch(e => toast(e.message, true));
     },
     'saved-open-drive': () => { closeSheet(); if (S.justSaved && S.justSaved.driveId) window.open(driveViewUrl(S.justSaved.driveId), '_blank', 'noopener'); },
@@ -1345,6 +1383,7 @@
       const diDrive = d.lokasi === 'drive';
       openSheet(d.nama, '<p class="muted small">' + d.halaman + ' halaman · ' + fmtSize(d.ukuranKb) + ' · ' + esc(fmtDate(d.dibuat)) + (diDrive ? ' · Google Drive Anda' : ' · Arsip aplikasi') + '</p><div class="sheet-list">' +
         (diDrive ? sheetItem('doc-open-drive', 'Buka di Google Drive', icCloud(20)) + sheetItem('doc-open', 'Unduh ke HP', IC.down) : sheetItem('doc-open', 'Buka / Unduh', IC.down)) + sheetItem('doc-share', 'Bagikan', IC.share) +
+        sheetItem('doc-move-menu', 'Pindahkan ke folder (' + folderOf(d) + ')', IC_FOLDER) +
         sheetItem('doc-rename', 'Ganti nama', IC.edit) + sheetItem('doc-delete', 'Hapus', IC.trash, { danger: true }) + '</div>');
     },
     'doc-open': async () => { closeSheet(); const f = await fetchDocBlob(S.menuDoc.id); if (f) downloadBlob(f.blob, f.nama); },
@@ -1494,6 +1533,402 @@
     showLogin('default');
   }
 
+  // ============================================================
+  // v3.3 · FOLDER / KATEGORI DOKUMEN
+  // ============================================================
+  const FOLDER_BAWAAN = ['Surat', 'KTP', 'Nota'];
+  const LS_FOLDERS = 'sd_folders', LS_LASTFOLDER = 'sd_lastfolder', LS_TTD = 'sd_ttd';
+  const WARNA_FOLDER = { Surat: '#0B3B6F', KTP: '#B45309', Nota: '#16A34A', Lainnya: '#64748B' };
+  const IC_FOLDER = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+  function folderOf(d) { return (d && d.folder) || 'Lainnya'; }
+  function folderKu() { const a = readJSON(LS_FOLDERS, {}); return (S.me && a[S.me.email]) || []; }
+  function simpanFolderKu(list) { const a = readJSON(LS_FOLDERS, {}); a[S.me.email] = list; localStorage.setItem(LS_FOLDERS, JSON.stringify(a)); }
+  /** Folder bawaan + buatan sendiri + yang ada di riwayat; "Lainnya" selalu terakhir. */
+  function daftarFolder() {
+    const out = [];
+    const add = f => { if (f && f !== 'Lainnya' && out.indexOf(f) === -1) out.push(f); };
+    FOLDER_BAWAAN.forEach(add); folderKu().forEach(add); S.docs.forEach(d => add(folderOf(d)));
+    out.push('Lainnya');
+    return out;
+  }
+  function warnaFolder(f) { return WARNA_FOLDER[f] || '#7C3AED'; }
+  function folderIcon(f) { return IC_FOLDER.replace('stroke="currentColor"', 'stroke="' + warnaFolder(f) + '"').replace('width="20" height="20"', 'width="22" height="22"'); }
+  function namaFolderAman(f) { return String(f || '').replace(/[\u0000-\u001f'"\\\/<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40); }
+  function saranFolder() {
+    if (S.pages.some(p => p.ktp)) return 'KTP';
+    const last = localStorage.getItem(LS_LASTFOLDER);
+    return last && daftarFolder().indexOf(last) !== -1 ? last : 'Surat';
+  }
+  function renderFolderChips() {
+    const el = $('#folder-chips'); if (!el) return;
+    const fs = daftarFolder();
+    if (S.folderFilter !== 'Semua' && fs.indexOf(S.folderFilter) === -1) S.folderFilter = 'Semua';
+    const n = f => S.docs.filter(d => folderOf(d) === f).length;
+    el.innerHTML = '<button class="fchip" data-act="folder-filter" data-f="Semua" aria-pressed="' + (S.folderFilter === 'Semua') + '">Semua <span>' + S.docs.length + '</span></button>' +
+      fs.map(f => '<button class="fchip" data-act="folder-filter" data-f="' + esc(f) + '" aria-pressed="' + (S.folderFilter === f) + '">' + esc(f) + ' <span>' + n(f) + '</span></button>').join('');
+  }
+  function renderFolderGrid() {
+    $('#folder-hint').innerHTML = 'Disarankan: <b>' + esc(saranFolder()) + '</b>';
+    $('#folder-grid').innerHTML = daftarFolder().map(f =>
+      '<button class="ftile" data-act="folder-pick" data-f="' + esc(f) + '" aria-pressed="' + (S.saveFolder === f) + '">' + folderIcon(f) + esc(f) + '</button>').join('') +
+      '<button class="ftile add" data-act="folder-new">+ Folder baru</button>';
+    const pf = $('#drive-path-folder'); if (pf) pf.textContent = S.saveFolder || 'Lainnya';
+  }
+  function tambahFolder(nama) {
+    nama = namaFolderAman(nama);
+    if (!nama) { toast('Nama folder masih kosong.', true); return null; }
+    const ada = daftarFolder().find(f => f.toLowerCase() === nama.toLowerCase());
+    if (ada) return ada;
+    simpanFolderKu(folderKu().concat(nama));
+    return nama;
+  }
+  function openFolderNew(mode) {
+    S.folderNewMode = mode;
+    openSheet('Folder baru', '<div class="field"><label for="folder-new-input">Nama folder</label><input id="folder-new-input" type="text" maxlength="40" autocomplete="off" placeholder="mis. Undangan, Kwitansi"></div>' +
+      '<div class="row gap10" style="margin-top:14px"><button class="btn btn-ghost grow" data-act="sheet-close">Batal</button><button class="btn btn-primary grow" data-act="folder-new-save">Buat</button></div>');
+    setTimeout(() => { const i = $('#folder-new-input'); if (i) i.focus(); }, 250);
+  }
+  function openFolderManage() {
+    const fs = daftarFolder(), ku = folderKu();
+    const n = f => S.docs.filter(d => folderOf(d) === f).length;
+    openSheet('Kelola folder', '<div>' + fs.map(f =>
+      '<div class="folder-row"><span class="folder-dot" style="background:' + warnaFolder(f) + '"></span><span class="grow">' + esc(f) + '</span><span class="muted small">' + n(f) + ' dokumen</span>' +
+      (ku.indexOf(f) !== -1 && !n(f) ? '<button class="btn-link" data-act="folder-del" data-f="' + esc(f) + '">Hapus</button>' : '') + '</div>').join('') + '</div>' +
+      '<p class="muted small">Folder bawaan dan folder yang masih berisi dokumen tidak bisa dihapus. Untuk memindah dokumen: ketuk dokumen → Pindahkan ke folder.</p>' +
+      '<button class="btn btn-primary btn-block" data-act="folder-new-manage">+ Folder baru</button>');
+  }
+
+  // ============================================================
+  // v3.3 · TANDA TANGAN (disimpan di HP ini saja)
+  // ============================================================
+  const SIG = { ink: '#0B3B6F', width: 4, dirty: false, sel: null, mode: 'add', active: -1, last: null, mid: null, drawing: false, ctx: null, dpr: 1 };
+  let DRAG = null, placeUrl = null;
+  function ttdList() { const a = readJSON(LS_TTD, {}); return (S.me && a[S.me.email]) || []; }
+  function ttdSimpan(list) {
+    const a = readJSON(LS_TTD, {}); a[S.me.email] = list.slice(0, 6);
+    try { localStorage.setItem(LS_TTD, JSON.stringify(a)); return true; } catch (e) { toast('Memori HP penuh. Hapus tanda tangan lama dulu.', true); return false; }
+  }
+  function renderSignCard() {
+    const ada = []; S.pages.forEach((p, i) => (p.ttd || []).forEach(() => ada.push(i + 1)));
+    const hal = ada.filter((v, i) => ada.indexOf(v) === i);
+    $('#sign-sub').textContent = ada.length ? ada.length + ' tanda tangan di halaman ' + hal.join(', ') : 'Belum ada tanda tangan';
+    $('#sign-act').textContent = ada.length ? 'Ubah' : 'Tambah';
+  }
+  function openSignPad(mode) {
+    SIG.mode = mode || 'add';
+    const list = ttdList(); SIG.sel = list.length ? list[0].id : null;
+    show('sign-pad');
+    setupSignCanvas(); renderSavedSigs();
+  }
+  function setupSignCanvas() {
+    const c = $('#sign-canvas'), r = c.getBoundingClientRect();
+    SIG.dpr = Math.min(3, window.devicePixelRatio || 1);
+    c.width = Math.max(1, Math.round(r.width * SIG.dpr)); c.height = Math.max(1, Math.round(r.height * SIG.dpr));
+    SIG.ctx = c.getContext('2d', { willReadFrequently: true }); SIG.ctx.clearRect(0, 0, c.width, c.height); SIG.dirty = false;
+  }
+  function renderSavedSigs() {
+    const list = ttdList();
+    $('#sign-saved').innerHTML = list.map(t => '<button class="sig-item" data-act="sign-pick" data-id="' + esc(t.id) + '" aria-pressed="' + (SIG.sel === t.id && !SIG.dirty) + '" aria-label="Pilih tanda tangan tersimpan"><img src="' + t.data + '" alt=""><span class="sig-del" data-act="sign-del" data-id="' + esc(t.id) + '" role="button" aria-label="Hapus tanda tangan ini">×</span></button>').join('') ||
+      '<p class="muted small">Belum ada. Tanda tangan yang Anda buat akan tersimpan di sini.</p>';
+  }
+  function sigPos(e) { const r = $('#sign-canvas').getBoundingClientRect(); return { x: (e.clientX - r.left) * SIG.dpr, y: (e.clientY - r.top) * SIG.dpr }; }
+  /** Potong tanda tangan ke tepi coretan → PNG transparan (maks lebar 700 px). */
+  function trimSig() {
+    const c = $('#sign-canvas'), d = SIG.ctx.getImageData(0, 0, c.width, c.height).data;
+    let x0 = c.width, y0 = c.height, x1 = -1, y1 = -1;
+    for (let y = 0; y < c.height; y += 2) for (let x = 0; x < c.width; x += 2) {
+      if (d[(y * c.width + x) * 4 + 3] > 20) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    }
+    if (x1 < 0) return null;
+    const pd = Math.round(6 * SIG.dpr);
+    x0 = Math.max(0, x0 - pd); y0 = Math.max(0, y0 - pd); x1 = Math.min(c.width - 1, x1 + pd); y1 = Math.min(c.height - 1, y1 + pd);
+    const w = x1 - x0 + 1, h = y1 - y0 + 1, s = Math.min(1, 700 / w);
+    const o = newCanvas(w * s, h * s); o.getContext('2d').drawImage(c, x0, y0, w, h, 0, 0, o.width, o.height);
+    return { id: uid(), data: o.toDataURL('image/png'), ar: o.width / o.height };
+  }
+  function useSig() {
+    let sig;
+    if (SIG.dirty) {
+      sig = trimSig();
+      if (!sig) { toast('Kotak tanda tangan masih kosong.', true); return; }
+      const list = ttdList(); list.unshift(sig); ttdSimpan(list);
+    } else {
+      sig = ttdList().find(t => t.id === SIG.sel);
+      if (!sig) { toast('Tanda tangan dulu di kotak putih.', true); return; }
+    }
+    const p = S.pages[S.signPage]; if (!p) { show('save'); return; }
+    p.ttd = p.ttd || [];
+    const rec = { sid: sig.id, data: sig.data, ar: sig.ar };
+    if (SIG.mode === 'replace' && p.ttd[SIG.active]) Object.assign(p.ttd[SIG.active], rec);
+    else {
+      const w = 0.38, hF = w * p.w / sig.ar / p.h;
+      p.ttd.push(Object.assign(rec, { w: w, x: 0.56, y: Math.max(0, Math.min(1 - hF, 0.74)) }));
+      SIG.active = p.ttd.length - 1;
+    }
+    S.lastPdf = null;
+    openPlace();
+  }
+  function openPlace() {
+    show('sign-place');
+    const p = S.pages[S.signPage];
+    $('#sign-page-no').textContent = (S.signPage + 1) + '/' + S.pages.length;
+    if (placeUrl) URL.revokeObjectURL(placeUrl);
+    placeUrl = URL.createObjectURL(p.fullBlob);
+    const img = $('#place-img'); img.onload = renderSigBoxes; img.src = placeUrl;
+    renderSigBoxes();
+  }
+  function renderSigBoxes() {
+    const p = S.pages[S.signPage]; if (!p) return;
+    $('#place-layer').innerHTML = (p.ttd || []).map((t, i) => {
+      const hF = t.w * p.w / t.ar / p.h;
+      return '<div class="sig-box' + (i === SIG.active ? ' active' : '') + '" data-i="' + i + '" style="left:' + (t.x * 100) + '%;top:' + (t.y * 100) + '%;width:' + (t.w * 100) + '%;height:' + (hF * 100) + '%">' +
+        '<img src="' + t.data + '" alt="Tanda tangan"><button class="h-del" data-act="sign-remove" data-i="' + i + '" aria-label="Hapus tanda tangan ini">×</button><span class="h-res" aria-hidden="true"></span></div>';
+    }).join('');
+  }
+  function startSigDrag(e, box) {
+    e.preventDefault();
+    const i = +box.dataset.i, p = S.pages[S.signPage], t = p.ttd[i];
+    SIG.active = i; $$('.sig-box').forEach(b => b.classList.toggle('active', b === box));
+    const r = $('#place-layer').getBoundingClientRect();
+    DRAG = { i: i, box: box, resize: !!e.target.closest('.h-res'), sx: e.clientX, sy: e.clientY, x: t.x, y: t.y, w: t.w, W: r.width, H: r.height };
+    try { box.setPointerCapture(e.pointerId); } catch (er) { /* abaikan */ }
+  }
+  function moveSigDrag(e) {
+    const p = S.pages[S.signPage], t = p && p.ttd[DRAG.i]; if (!t) return;
+    const dx = (e.clientX - DRAG.sx) / DRAG.W, dy = (e.clientY - DRAG.sy) / DRAG.H;
+    if (DRAG.resize) t.w = Math.max(0.08, Math.min(1 - t.x, DRAG.w + dx));
+    else { const h0 = t.w * p.w / t.ar / p.h; t.x = Math.max(0, Math.min(1 - t.w, DRAG.x + dx)); t.y = Math.max(0, Math.min(1 - h0, DRAG.y + dy)); }
+    const hF = t.w * p.w / t.ar / p.h;
+    if (t.y + hF > 1) t.y = Math.max(0, 1 - hF);
+    Object.assign(DRAG.box.style, { left: t.x * 100 + '%', top: t.y * 100 + '%', width: t.w * 100 + '%', height: hF * 100 + '%' });
+    S.lastPdf = null;
+  }
+  document.addEventListener('pointerdown', e => {
+    if (e.target.id === 'sign-canvas') {
+      e.preventDefault();
+      try { e.target.setPointerCapture(e.pointerId); } catch (er) { /* abaikan */ }
+      SIG.drawing = true; SIG.last = sigPos(e); SIG.mid = SIG.last;
+      const x = SIG.ctx; x.strokeStyle = SIG.ink; x.fillStyle = SIG.ink; x.lineWidth = SIG.width * SIG.dpr; x.lineCap = 'round'; x.lineJoin = 'round';
+      x.beginPath(); x.arc(SIG.last.x, SIG.last.y, x.lineWidth / 2, 0, Math.PI * 2); x.fill();
+      if (!SIG.dirty) { SIG.dirty = true; renderSavedSigs(); }
+      return;
+    }
+    const box = e.target.closest && e.target.closest('.sig-box');
+    if (box && !e.target.closest('.h-del')) startSigDrag(e, box);
+  });
+  document.addEventListener('pointermove', e => {
+    if (SIG.drawing) {
+      const p = sigPos(e), x = SIG.ctx, m = { x: (SIG.last.x + p.x) / 2, y: (SIG.last.y + p.y) / 2 };
+      x.beginPath(); x.moveTo(SIG.mid.x, SIG.mid.y); x.quadraticCurveTo(SIG.last.x, SIG.last.y, m.x, m.y); x.stroke();
+      SIG.last = p; SIG.mid = m;
+      return;
+    }
+    if (DRAG) moveSigDrag(e);
+  });
+  const endPointer = () => { SIG.drawing = false; DRAG = null; };
+  document.addEventListener('pointerup', endPointer);
+  document.addEventListener('pointercancel', endPointer);
+
+  // ============================================================
+  // v3.3 · IMPOR PDF (halaman PDF jadi halaman biasa) & GABUNG DOKUMEN
+  // ============================================================
+  const PDFJS_URL = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js';
+  const PDFJS_WORKER = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+  const PDFLIB_URL = 'https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js';
+  const MAX_IMPORT = 2000;      // sisi terpanjang halaman hasil impor (px)
+  async function importPdf(file) {
+    if (!file) return;
+    if (file.size > 60 * 1024 * 1024) { toast('PDF terlalu besar (maks 60 MB).', true); return; }
+    busy('Membuka PDF…', 0);
+    let pdf = null;
+    try {
+      if (!window.pdfjsLib) await loadScript(PDFJS_URL);
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
+      try { pdf = await window.pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise; }
+      catch (e) { throw new Error(e && e.name === 'PasswordException' ? 'PDF ini dikunci sandi.' : 'File bukan PDF yang bisa dibaca.'); }
+      const n = pdf.numPages;
+      if (n > 60) throw new Error('PDF berisi ' + n + ' halaman (maks 60).');
+      for (let i = 1; i <= n; i++) {
+        busy('Mengimpor halaman ' + i + ' dari ' + n + '…', Math.round((i - 1) / n * 100));
+        await nextFrame();
+        const pg = await pdf.getPage(i), v1 = pg.getViewport({ scale: 1 });
+        const vp = pg.getViewport({ scale: Math.min(3, MAX_IMPORT / Math.max(v1.width, v1.height)) });
+        const c = newCanvas(vp.width, vp.height), x = c.getContext('2d');
+        x.fillStyle = '#FFFFFF'; x.fillRect(0, 0, c.width, c.height);
+        await pg.render({ canvasContext: x, viewport: vp }).promise;
+        const blob = await canvasToBlob(c, 'image/jpeg', 0.9);
+        S.pages.push({
+          id: uid(), fullBlob: blob, srcBlob: blob, quad: [{ x: 0, y: 0 }, { x: c.width, y: 0 }, { x: c.width, y: c.height }, { x: 0, y: c.height }],
+          ktp: false, side: '', filterId: 'asli', brightness: 0, w: c.width, h: c.height,
+          thumbUrl: downscale(c, 320).toDataURL('image/jpeg', 0.75), origin: 'pdf'
+        });
+        if (pg.cleanup) pg.cleanup();
+      }
+      S.lastPdf = null;
+      idle();
+      toast(file.name + ' diimpor: ' + n + ' halaman');
+      openSave();
+    } catch (e) {
+      idle(); toast('Gagal membuka PDF: ' + (e && e.message || e), true);
+    } finally {
+      if (pdf && pdf.destroy) pdf.destroy();
+    }
+  }
+  function renderMerge() {
+    $('#merge-chips').innerHTML = ['Semua'].concat(daftarFolder()).map(f =>
+      '<button class="fchip" data-act="merge-chip" data-f="' + esc(f) + '" aria-pressed="' + (S.mergeFolder === f) + '">' + esc(f) + '</button>').join('');
+    const list = S.docs.filter(d => S.mergeFolder === 'Semua' || folderOf(d) === S.mergeFolder);
+    $('#merge-list').innerHTML = list.map(d => {
+      const k = S.mergeSel.indexOf(d.id);
+      return '<button class="merge-item" data-act="merge-pick" data-id="' + esc(d.id) + '" aria-pressed="' + (k >= 0) + '"><span class="merge-no">' + (k >= 0 ? k + 1 : '') + '</span>' +
+        '<span class="doc-meta"><span class="doc-name" style="display:block">' + esc(d.nama.replace(/\.pdf$/i, '')) + '</span><span class="doc-sub" style="display:block">' + esc(fmtDate(d.dibuat)) + ' · ' + d.halaman + ' halaman<span class="ftag">' + esc(folderOf(d)) + '</span></span></span></button>';
+    }).join('') || '<div class="empty">Folder ini kosong.</div>';
+    const sel = S.mergeSel.map(id => S.docs.find(d => d.id === id)).filter(Boolean);
+    $('#merge-count').textContent = sel.length + ' dokumen dipilih';
+    $('#merge-pages').textContent = sel.reduce((a, d) => a + (Number(d.halaman) || 0), 0) + ' halaman';
+    $('#merge-go').disabled = sel.length < 2;
+  }
+  async function ambilBytesDok(d) {
+    if (d.lokasi === 'drive') {
+      const r = await gfetch(DRIVE_API + '/' + encodeURIComponent(d.driveId) + '?alt=media');
+      if (r.status === 404) throw new Error(d.nama + ' tidak ditemukan di Google Drive akun ini.');
+      if (!r.ok) throw new Error('Gagal mengambil ' + d.nama + ' (' + r.status + ').');
+      return new Uint8Array(await r.arrayBuffer());
+    }
+    const r = await api('doc.get', { id: d.id });
+    if (!r.success) throw new Error(r.message);
+    const bin = atob(r.data.base64), a = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+    return a;
+  }
+  /** Gabungkan dokumen terpilih (urut sesuai nomor) jadi 1 PDF baru di Drive pengguna. */
+  async function mergeGo() {
+    const docs = S.mergeSel.map(id => S.docs.find(d => d.id === id)).filter(Boolean);
+    if (docs.length < 2) { toast('Pilih minimal 2 dokumen.', true); return; }
+    if (!driveTokenValid()) {                       // jendela izin Google langsung dari klik
+      if (!driveInfo()) { S.afterDrive = mergeGo; openDriveIntro(); return; }
+      try { await driveRequestToken(); } catch (e) { toast(e.message, true); return; }
+    }
+    try {
+      busy('Menyiapkan penggabung PDF…', 0);
+      if (!window.PDFLib) await loadScript(PDFLIB_URL);
+      const out = await window.PDFLib.PDFDocument.create();
+      for (let i = 0; i < docs.length; i++) {
+        busy('Mengambil dokumen ' + (i + 1) + ' dari ' + docs.length + '…', Math.round(i / docs.length * 70));
+        const bytes = await ambilBytesDok(docs[i]);
+        let src;
+        try { src = await window.PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true }); }
+        catch (e) { throw new Error(docs[i].nama + ' tidak bisa dibaca sebagai PDF.'); }
+        (await out.copyPages(src, src.getPageIndices())).forEach(pg => out.addPage(pg));
+      }
+      busy('Menyusun PDF gabungan…', 75);
+      const blob = new Blob([await out.save()], { type: 'application/pdf' });
+      if (blob.size > S.maksUploadMb * 1024 * 1024) throw new Error('PDF gabungan ' + fmtSize(blob.size / 1024) + ' melebihi batas ' + S.maksUploadMb + ' MB.');
+      const folderNama = folderOf(docs[0]);
+      const nama = 'Gabungan_' + defaultName().replace(/^Scan_/, '') + '.pdf';
+      busy('Menyiapkan folder di Google Drive Anda…', 80);
+      const folderId = await driveSubfolder(folderNama);
+      const f = await driveUpload(blob, nama, folderId, p => busy('Mengunggah ke Google Drive Anda…', 80 + Math.round(p * 18)));
+      busy('Mencatat di riwayat…', 100);
+      const halaman = out.getPageCount();
+      const r = await api('doc.register', { driveId: f.id, nama: f.name || nama, halaman: halaman, ocr: false, kertas: docs[0].kertas || 'A4', ukuranKb: Math.round(blob.size / 1024), folder: folderNama });
+      idle();
+      if (r.success) S.docs.unshift(r.data);
+      else toast('PDF gabungan sudah tersimpan di Google Drive Anda, tapi belum tercatat di riwayat: ' + r.message, true);
+      S.mergeSel = [];
+      goHome(); renderDocs();
+      showSaved({ blob: blob, nama: r.success ? r.data.nama : nama, driveId: f.id }, halaman, folderNama);
+    } catch (e) {
+      idle(); toast('Gagal menggabungkan: ' + (e && e.message || e), true);
+    }
+  }
+
+  Object.assign(ACT, {
+    // folder
+    'folder-filter': el => { S.folderFilter = el.dataset.f; renderDocs(); },
+    'folder-manage': () => openFolderManage(),
+    'folder-pick': el => { S.saveFolder = el.dataset.f; renderFolderGrid(); },
+    'folder-new': () => openFolderNew('save'),
+    'folder-new-manage': () => openFolderNew('manage'),
+    'folder-new-save': () => {
+      const f = tambahFolder($('#folder-new-input').value); if (!f) return;
+      closeSheet();
+      if (S.folderNewMode === 'save') { S.saveFolder = f; renderFolderGrid(); } else { renderDocs(); openFolderManage(); }
+      toast('Folder ' + f + ' siap dipakai.');
+    },
+    'folder-del': el => { simpanFolderKu(folderKu().filter(f => f !== el.dataset.f)); if (S.folderFilter === el.dataset.f) S.folderFilter = 'Semua'; renderDocs(); openFolderManage(); },
+    'doc-move-menu': () => {
+      const d = S.menuDoc, cur = folderOf(d);
+      openSheet('Pindahkan ke folder', '<div class="sheet-list">' + daftarFolder().map(f =>
+        sheetItem('doc-move', f + (f === cur ? ' (sekarang)' : ''), folderIcon(f), { disabled: f === cur, attrs: 'data-f="' + esc(f) + '"' })).join('') + '</div>');
+    },
+    'doc-move': el => {
+      const d = S.menuDoc, f = el.dataset.f, diDrive = d.lokasi === 'drive';
+      const tok = diDrive ? ensureDriveToken() : null;     // langsung dari klik
+      closeSheet(); busy('Memindahkan…');
+      (async () => {
+        try {
+          if (diDrive) {
+            await tok;
+            const to = await driveSubfolder(f);
+            const g = await gfetch(DRIVE_API + '/' + encodeURIComponent(d.driveId) + '?fields=parents');
+            if (g.ok) {
+              const par = ((await g.json()).parents || []).filter(x => x !== to);
+              const u = DRIVE_API + '/' + encodeURIComponent(d.driveId) + '?addParents=' + encodeURIComponent(to) + (par.length ? '&removeParents=' + encodeURIComponent(par.join(',')) : '') + '&fields=id';
+              const m = await gfetch(u, { method: 'PATCH', headers: { 'Content-Type': 'application/json; charset=UTF-8' }, body: '{}' });
+              if (!m.ok) throw new Error('Gagal memindah file di Google Drive (' + m.status + ').');
+            }
+          }
+          const r = await api('doc.setFolder', { id: d.id, folder: f });
+          idle();
+          if (!r.success) { toast(r.message, true); return; }
+          Object.assign(d, r.data); renderDocs();
+          toast('Dipindahkan ke folder ' + f + '.');
+        } catch (e) { idle(); toast(e.message, true); }
+      })();
+    },
+    // tanda tangan
+    'sign-open': () => {
+      if (!S.pages.length) return;
+      const i = S.pages.findIndex(p => p.ttd && p.ttd.length);
+      S.signPage = i >= 0 ? i : S.pages.length - 1; SIG.active = -1;
+      if (i >= 0) openPlace(); else openSignPad('add');
+    },
+    'sign-pad-back': () => {
+      const p = S.pages[S.signPage];
+      if (p && p.ttd && p.ttd.length) openPlace(); else { show('save'); renderPages(); renderSignCard(); }
+    },
+    'sign-clear': () => { setupSignCanvas(); renderSavedSigs(); },
+    'sign-ink': el => { SIG.ink = el.dataset.ink; $$('.ink').forEach(b => b.setAttribute('aria-pressed', String(b === el))); },
+    'sign-pick': el => { SIG.sel = el.dataset.id; if (SIG.dirty) setupSignCanvas(); renderSavedSigs(); },
+    'sign-del': el => {
+      ttdSimpan(ttdList().filter(t => t.id !== el.dataset.id));
+      if (SIG.sel === el.dataset.id) { const l = ttdList(); SIG.sel = l.length ? l[0].id : null; }
+      renderSavedSigs();
+    },
+    'sign-use': () => useSig(),
+    'sign-add': () => openSignPad('add'),
+    'sign-replace': () => {
+      const p = S.pages[S.signPage];
+      if (!p.ttd || !p.ttd.length) { openSignPad('add'); return; }
+      if (!p.ttd[SIG.active]) SIG.active = p.ttd.length - 1;
+      openSignPad('replace');
+    },
+    'sign-remove': el => { const p = S.pages[S.signPage]; p.ttd.splice(+el.dataset.i, 1); SIG.active = -1; S.lastPdf = null; renderSigBoxes(); },
+    'sign-prev': () => { if (S.signPage > 0) { S.signPage--; SIG.active = -1; openPlace(); } },
+    'sign-next': () => { if (S.signPage < S.pages.length - 1) { S.signPage++; SIG.active = -1; openPlace(); } },
+    'sign-place-done': () => { if (placeUrl) { URL.revokeObjectURL(placeUrl); placeUrl = null; } show('save'); renderPages(); renderSignCard(); },
+    // gabung
+    'merge-open': () => {
+      if (S.docs.length < 2) { toast('Butuh minimal 2 dokumen untuk digabung.', true); return; }
+      S.mergeSel = []; S.mergeFolder = 'Semua'; show('merge'); renderMerge();
+    },
+    'merge-back': () => goHome(),
+    'merge-chip': el => { S.mergeFolder = el.dataset.f; renderMerge(); },
+    'merge-pick': el => { const id = el.dataset.id, i = S.mergeSel.indexOf(id); if (i >= 0) S.mergeSel.splice(i, 1); else S.mergeSel.push(id); renderMerge(); },
+    'merge-go': () => mergeGo()
+  });
+
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-act]');
     if (el && ACT[el.dataset.act] && !el.disabled) { e.preventDefault(); ACT[el.dataset.act](el, e); return; }
@@ -1504,11 +1939,13 @@
   });
   document.addEventListener('change', e => {
     if (e.target.dataset.change === 'gallery') { const files = e.target.files; handleGallery(files).finally(() => { e.target.value = ''; }); }
+    if (e.target.dataset.change === 'import-pdf') { const f = e.target.files && e.target.files[0]; importPdf(f).finally(() => { e.target.value = ''; }); }
   });
   document.addEventListener('input', e => {
     const k = e.target.dataset.input;
     if (k === 'doc-search') { S.docQuery = e.target.value; renderDocs(); }
     if (k === 'brightness' && S.cur) { S.cur.brightness = +e.target.value; renderFilterPreview(); }
+    if (k === 'sign-width') SIG.width = +e.target.value;
   });
   document.addEventListener('keydown', e => {
     if (e.key === 'Enter' && e.target.id === 'rename-input') ACT['doc-rename-save']();

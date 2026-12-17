@@ -360,3 +360,63 @@ h1, h2, p { margin: 0; }
 .saved-card { display: flex; align-items: center; gap: 12px; background: var(--bg); border-radius: 14px; padding: 12px 14px; margin-bottom: 14px; }
 .saved-card .doc-bar { height: 40px; }
 .btn-block + .row { margin-top: 10px; }
+
+/* ============================================================
+   v3.3 · FOLDER · TANDA TANGAN · GABUNG & IMPOR PDF
+   ============================================================ */
+.between { justify-content: space-between; }
+.menu-grid:has(> :nth-child(6):not(.hidden)) { gap: 4px; }
+.menu-grid:has(> :nth-child(6):not(.hidden)) .menu-item .mi { width: 50px; height: 50px; border-radius: 16px; }
+.menu-grid:has(> :nth-child(6):not(.hidden)) .menu-item { font-size: 11px; }
+.folder-link { font-size: 13px; font-weight: 600; color: var(--navy); margin-left: auto; margin-right: 6px; background: none; border: none; }
+.folder-chips { display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 10px; scrollbar-width: none; }
+.folder-chips::-webkit-scrollbar { display: none; }
+.fchip { flex-shrink: 0; height: 34px; padding: 0 14px; border-radius: 17px; background: var(--bg2); color: var(--text2); border: 1px solid var(--line2); font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+.fchip span { font-size: 11px; opacity: 0.75; }
+.fchip[aria-pressed="true"] { background: var(--navy); border-color: var(--navy); color: #FFFFFF; }
+.ftag { display: inline-block; margin-left: 6px; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--navy); vertical-align: 1px; }
+.folder-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ftile { position: relative; height: 72px; border-radius: 14px; background: var(--bg2); border: 1px solid var(--line2); padding: 10px 12px; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start; text-align: left; font-size: 14px; font-weight: 700; color: var(--text); }
+.ftile[aria-pressed="true"] { border: 2px solid var(--navy); padding: 9px 11px; }
+.ftile[aria-pressed="true"]::after { content: "✓"; position: absolute; top: 8px; right: 8px; width: 20px; height: 20px; border-radius: 10px; background: var(--navy); color: #FFFFFF; font-size: 12px; display: flex; align-items: center; justify-content: center; }
+.ftile.add { grid-column: 1 / -1; height: 46px; border: 2px dashed var(--line); background: transparent; color: var(--navy); align-items: center; justify-content: center; font-size: 14px; }
+.sign-card { display: flex; align-items: center; gap: 12px; width: 100%; background: var(--bg2); border: 1px solid var(--line2); border-radius: 14px; padding: 12px 14px; text-align: left; color: var(--text); }
+.sign-card .grow { display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.sign-act { font-size: 13px; font-weight: 700; color: var(--navy); }
+.sign-pad-wrap { position: relative; height: 240px; border-radius: 18px; background: #FFFFFF; border: 2px dashed var(--line); touch-action: none; flex-shrink: 0; }
+#sign-canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; border-radius: 16px; }
+.sign-line { position: absolute; left: 24px; right: 24px; bottom: 46px; border-top: 1px solid var(--line); pointer-events: none; }
+.sign-hint { position: absolute; left: 24px; bottom: 22px; font-size: 11px; color: #94A3B8; pointer-events: none; }
+.sign-clear { position: absolute; top: 10px; right: 12px; background: none; border: none; font-size: 13px; font-weight: 600; color: var(--navy); }
+.sign-tools { display: flex; align-items: center; gap: 10px; }
+.ink { width: 28px; height: 28px; border-radius: 14px; border: none; background: var(--ink); padding: 0; }
+.ink[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--gold); }
+#sign-width { width: 80px; accent-color: var(--navy); }
+.sign-saved { display: flex; gap: 10px; flex-wrap: wrap; }
+.sig-item { position: relative; width: calc(50% - 5px); height: 72px; border-radius: 14px; background: #FFFFFF; border: 1px solid var(--line2); padding: 6px; display: flex; align-items: center; justify-content: center; }
+.sig-item[aria-pressed="true"] { border: 2px solid var(--navy); padding: 5px; }
+.sig-item img { max-width: 100%; max-height: 100%; }
+.sig-del { position: absolute; top: -8px; right: -8px; width: 24px; height: 24px; border-radius: 12px; border: none; background: var(--danger); color: #FFFFFF; font-size: 14px; font-weight: 700; line-height: 1; }
+.page-nav { display: flex; align-items: center; gap: 2px; font-size: 13px; font-weight: 700; color: var(--navy); white-space: nowrap; }
+.page-nav .icon-btn { background: transparent; width: 32px; height: 32px; }
+.place-body { flex: 1 1 auto; min-height: 0; padding: 4px 18px 8px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.place-page { position: relative; flex: 0 1 auto; max-height: calc(100% - 30px); display: inline-block; box-shadow: 0 4px 16px rgba(15, 23, 42, 0.15); background: #FFFFFF; touch-action: none; }
+#place-img { display: block; max-width: 100%; max-height: calc(100dvh - 300px); width: auto; height: auto; user-select: none; -webkit-user-drag: none; }
+.place-layer { position: absolute; inset: 0; }
+.sig-box { position: absolute; border: 2px dashed var(--gold); border-radius: 6px; background: rgba(242, 183, 5, 0.06); touch-action: none; cursor: move; }
+.sig-box img { width: 100%; height: 100%; display: block; pointer-events: none; }
+.sig-box.active { border-style: solid; }
+.sig-box .h-res { position: absolute; right: -10px; bottom: -10px; width: 22px; height: 22px; border-radius: 11px; background: var(--gold); border: 2px solid #FFFFFF; touch-action: none; }
+.sig-box .h-del { position: absolute; right: -11px; top: -11px; width: 24px; height: 24px; border-radius: 12px; border: none; background: var(--danger); color: #FFFFFF; font-size: 14px; font-weight: 700; line-height: 1; padding: 0; }
+.col-cta { flex-direction: column; align-items: stretch; gap: 10px; }
+.page-tile .pdf { position: absolute; left: 4px; top: 4px; font-size: 9px; font-weight: 800; background: #DC2626; color: #FFFFFF; border-radius: 4px; padding: 1px 4px; }
+.page-tile .ttd { position: absolute; right: 4px; bottom: 4px; font-size: 9px; font-weight: 800; background: var(--navy); color: #FFFFFF; border-radius: 4px; padding: 1px 4px; }
+.page-add.small-add { font-size: 11px; font-weight: 700; flex-direction: column; gap: 4px; color: var(--navy); cursor: pointer; }
+.merge-item { width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: transparent; border: none; text-align: left; color: var(--text); }
+.merge-item + .merge-item { border-top: 1px solid var(--bg); }
+.merge-item[aria-pressed="true"] { background: var(--accent-soft); }
+.merge-no { width: 26px; height: 26px; border-radius: 13px; border: 2px solid var(--line); flex-shrink: 0; font-size: 13px; font-weight: 800; display: flex; align-items: center; justify-content: center; box-sizing: border-box; }
+.merge-item[aria-pressed="true"] .merge-no { background: var(--navy); border-color: var(--navy); color: #FFFFFF; }
+.folder-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line2); }
+.folder-row:last-child { border-bottom: none; }
+.folder-dot { width: 10px; height: 10px; border-radius: 5px; flex-shrink: 0; }
