@@ -12,9 +12,9 @@
   const LS_TOKEN = 'sd_token';
   const LS_AUTO = 'sd_auto';
   const LS_PREF = 'sd_pref';
-  const MAX_SRC = 2600;          // sisi terpanjang foto yang disimpan (px)
+  const MAX_SRC = 3200;          // sisi terpanjang foto yang disimpan (px)
   const MAX_DOC = 2200;          // sisi terpanjang hasil luruskan dokumen
-  const MAX_KTP = 1400;          // lebar hasil luruskan KTP/kartu
+  const MAX_KTP = 1600;          // lebar hasil luruskan KTP/kartu
   const KTP_RATIO = 85.6 / 54;
   const PAPER = { A4: [210, 297], F4: [215, 330], Letter: [215.9, 279.4] };
   const QUALITY = { standar: { max: 1600, q: 0.7 }, tinggi: { max: 2400, q: 0.86 } };
@@ -403,6 +403,7 @@
       const v = $('#cam-video'); v.srcObject = stream; await v.play().catch(() => {});
       track = stream.getVideoTracks()[0];
       const caps = track.getCapabilities ? track.getCapabilities() : {};
+      if (caps.focusMode && caps.focusMode.indexOf('continuous') !== -1) track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
       $('#btn-torch').classList.toggle('hidden', !caps.torch);
       torchOn = false; $('#btn-torch').setAttribute('aria-pressed', 'false');
       camHint('Arahkan kamera ke dokumen');
@@ -441,7 +442,8 @@
     const q = detectQuad(detCanvas);
     drawOverlay(q, detCanvas.width, detCanvas.height);
     if (!q || quadArea(q) < detCanvas.width * detCanvas.height * 0.18) {
-      stable = 0; lastQuad = null; camHint(S.autoCapture ? 'Arahkan kamera ke dokumen' : 'Ketuk tombol putih untuk memotret');
+      stable = 0; lastQuad = null;
+      camHint(q && S.mode === 'ktp' ? 'Dekatkan kartu sampai memenuhi layar' : S.autoCapture ? 'Arahkan kamera ke dokumen' : 'Ketuk tombol putih untuk memotret');
       return;
     }
     const diag = Math.hypot(detCanvas.width, detCanvas.height);
@@ -478,16 +480,40 @@
     if (!v.videoWidth) { toast('Kamera belum siap.', true); return; }
     capturing = true; cooldownUntil = Date.now() + 2500;
     const fl = $('#cam-flash'); fl.classList.add('on'); setTimeout(() => fl.classList.remove('on'), 60);
-    const s = Math.min(1, MAX_SRC / Math.max(v.videoWidth, v.videoHeight));
-    const c = newCanvas(v.videoWidth * s, v.videoHeight * s);
-    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
-    let quad = null;
-    if (lastQuadRel && stable >= 1) quad = lastQuadRel.map(p => ({ x: p.x * c.width, y: p.y * c.height }));
-    if (!quad) quad = detectOnLarge(c);
+    camHint('Memotret… tahan HP tetap diam');
+    const vidRatio = v.videoWidth / v.videoHeight;
+    let c = await takeFullPhoto();                         // foto resolusi penuh kamera (lebih tajam)
+    if (!c) {                                              // cadangan: ambil dari cuplikan video
+      const s = Math.min(1, MAX_SRC / Math.max(v.videoWidth, v.videoHeight));
+      c = newCanvas(v.videoWidth * s, v.videoHeight * s);
+      c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+    }
+    let quad = detectOnLarge(c);
+    const sameRatio = Math.abs(c.width / c.height - vidRatio) < 0.03;
+    if (!quad && sameRatio && lastQuadRel && stable >= 1) quad = lastQuadRel.map(p => ({ x: p.x * c.width, y: p.y * c.height }));
     if (!quad) quad = S.mode === 'ktp' ? insetQuad(c, 0.2) : insetQuad(c, 0.04);
     capturing = false; stable = 0; lastQuadRel = null;
     S.cur = { src: c, quad: quad, ktp: S.mode === 'ktp', origin: 'camera', editIndex: -1 };
     openCrop();
+  }
+
+  /** Foto resolusi penuh lewat ImageCapture (Chrome Android). null bila tidak didukung/gagal. */
+  async function takeFullPhoto() {
+    if (!track || typeof window.ImageCapture === 'undefined') return null;
+    try {
+      const ic = new window.ImageCapture(track);
+      let opts = {};
+      try {
+        const pc = await ic.getPhotoCapabilities();
+        if (pc && pc.imageWidth && pc.imageWidth.max) opts = { imageWidth: Math.min(pc.imageWidth.max, 4032) };
+      } catch (e) { /* abaikan */ }
+      const blob = await Promise.race([ic.takePhoto(opts), sleep(6000).then(() => null)]);
+      if (!blob) return null;
+      const big = await blobToCanvas(blob);
+      return downscale(big, MAX_SRC);
+    } catch (e) {
+      return null;
+    }
   }
 
   async function handleGallery(files) {
@@ -589,7 +615,7 @@
   function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
   function warpSize(q, ktp) {
     let W = Math.max(dist(q[0], q[1]), dist(q[3], q[2])), H = Math.max(dist(q[0], q[3]), dist(q[1], q[2]));
-    if (ktp) { if (H > W) { const t = W; W = H; H = t; } W = Math.min(W * 1.15, MAX_KTP); H = W / KTP_RATIO; }
+    if (ktp) { if (H > W) { const t = W; W = H; H = t; } W = Math.min(W, MAX_KTP); H = W / KTP_RATIO; }
     else { const s = Math.min(1, MAX_DOC / Math.max(W, H)); W *= s; H *= s; }
     return { W: Math.max(10, Math.round(W)), H: Math.max(10, Math.round(H)) };
   }
