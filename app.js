@@ -39,7 +39,7 @@
     pages: [], cur: null, queue: [],
     filterId: pref.filterId || 'ajaib', brightness: 0,
     paper: pref.paper || 'A4', quality: pref.quality || 'standar', ocr: !!pref.ocr,
-    ktpFrame: pref.ktpFrame !== false, ktpSide: 'depan',
+    ktpFrame: pref.ktpFrame !== false, ktpRound: pref.ktpRound !== false, ktpSide: 'depan',
     screen: 'loading', histPushed: false, lastPdf: null,
     folderFilter: 'Semua', saveFolder: null, mergeSel: [], mergeFolder: 'Semua', afterDrive: null, signPage: 0
   };
@@ -51,7 +51,7 @@
   // UTILITAS
   // ============================================================
   function readJSON(k, def) { try { return JSON.parse(localStorage.getItem(k)) || def; } catch (e) { return def; } }
-  function savePref() { localStorage.setItem(LS_PREF, JSON.stringify({ filterId: S.filterId, paper: S.paper, quality: S.quality, ocr: S.ocr, ktpFrame: S.ktpFrame })); }
+  function savePref() { localStorage.setItem(LS_PREF, JSON.stringify({ filterId: S.filterId, paper: S.paper, quality: S.quality, ocr: S.ocr, ktpFrame: S.ktpFrame, ktpRound: S.ktpRound })); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
   function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
   function nextFrame() { return new Promise(r => requestAnimationFrame(() => setTimeout(r, 0))); }
@@ -988,6 +988,8 @@
     $('#ocr-toggle').setAttribute('aria-checked', String(S.ocr));
     $('#ktp-frame-row').classList.toggle('hidden', !S.pages.some(p => p.ktp));
     $('#ktp-frame-toggle').setAttribute('aria-checked', String(S.ktpFrame));
+    $('#ktp-round-row').classList.toggle('hidden', !S.pages.some(p => p.ktp));   // v3.5b
+    $('#ktp-round-toggle').setAttribute('aria-checked', String(S.ktpRound));
   }
   function setSeg(sel, key, val) { $$(sel + ' button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset[key] === val))); }
 
@@ -1000,7 +1002,7 @@
       '<label class="page-add small-add" aria-label="Tambah halaman dari galeri">+ Galeri<input type="file" accept="image/*" multiple class="hidden" data-change="gallery"></label>';
   }
 
-  function pdfKey() { return JSON.stringify([S.pages.map(p => p.id + (p.ttd && p.ttd.length ? ':' + p.ttd.map(t => [t.sid, t.x, t.y, t.w].join(',')).join(';') : '')), S.paper, S.quality, S.ocr, S.ktpFrame]); }
+  function pdfKey() { return JSON.stringify([S.pages.map(p => p.id + (p.ttd && p.ttd.length ? ':' + p.ttd.map(t => [t.sid, t.x, t.y, t.w].join(',')).join(';') : '')), S.paper, S.quality, S.ocr, S.ktpFrame, S.ktpRound]); }
 
   async function buildPdf() {
     if (S.lastPdf && S.lastPdf.key === pdfKey()) return S.lastPdf.blob;
@@ -1045,7 +1047,7 @@
         for (let j = 0; j < grp.length; j++) {
           const p = grp[j];
           const c = downscale(await blobToCanvas(p.fullBlob), isKtp ? Math.min(Q.max, 1200) : Q.max);
-          const data = c.toDataURL('image/jpeg', Q.q);
+          const data = isKtp && S.ktpRound ? sudutKtp(c, Q.q) : c.toDataURL('image/jpeg', Q.q);   // v3.5b: sudut melengkung
           let X, Y, Wm, Hm;
           if (isKtp) { Wm = 85.6; Hm = 54; X = (pw - Wm) / 2; Y = 28 + j * (Hm + 24); }
           else { const s = Math.min(pw / c.width, ph / c.height); Wm = c.width * s; Hm = c.height * s; X = (pw - Wm) / 2; Y = (ph - Hm) / 2; }
@@ -1066,6 +1068,16 @@
     return blob;
   }
 
+  /** v3.5b · Potong gambar KTP dengan sudut melengkung (jari-jari 3,18 mm dari 85,6 mm); luar lengkungan putih. */
+  function sudutKtp(c, q) {
+    const w = c.width, h = c.height, r = Math.round(w * 3.18 / 85.6), o = newCanvas(w, h), x = o.getContext('2d');
+    x.fillStyle = '#FFFFFF'; x.fillRect(0, 0, w, h);
+    x.beginPath();
+    x.moveTo(r, 0); x.lineTo(w - r, 0); x.arcTo(w, 0, w, r, r); x.lineTo(w, h - r); x.arcTo(w, h, w - r, h, r);
+    x.lineTo(r, h); x.arcTo(0, h, 0, h - r, r); x.lineTo(0, r); x.arcTo(0, 0, r, 0, r); x.closePath();
+    x.save(); x.clip(); x.drawImage(c, 0, 0); x.restore();
+    return o.toDataURL('image/jpeg', q);
+  }
   /** Bingkai KTP di PDF: tepi hitam tipis, garis potong putus-putus, label sisi. */
   function drawKtpFrame(doc, X, Y, W, H, side) {
     doc.setDrawColor(17, 24, 39); doc.setLineWidth(0.35);
@@ -1438,6 +1450,7 @@
     'cam-close': () => { stopCamera(); S.ktpSide = 'depan'; if (S.pages.length) openSave(); else goHome(); },
     'ktp-skip': () => { stopCamera(); S.ktpSide = 'depan'; if (S.pages.length) openSave(); else goHome(); },
     'ktp-frame-toggle': el => { S.ktpFrame = !S.ktpFrame; el.setAttribute('aria-checked', String(S.ktpFrame)); S.lastPdf = null; savePref(); },
+    'ktp-round-toggle': el => { S.ktpRound = !S.ktpRound; el.setAttribute('aria-checked', String(S.ktpRound)); S.lastPdf = null; savePref(); },   // v3.5b
     'torch': async () => {
       if (!track) return; torchOn = !torchOn;
       try { await track.applyConstraints({ advanced: [{ torch: torchOn }] }); } catch (e) { torchOn = false; }
@@ -2375,6 +2388,7 @@
       const pdf = await window.pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
       if (seq !== PV.seq) { pdf.destroy(); idle(); return; }
       PV.pdf = pdf;
+      if (mode === 'save') $('#pv-info').textContent = [pdf.numPages + ' halaman'].concat(info.split(' · ').slice(1)).join(' · ');   // jumlah lembar PDF (KTP: 2 sisi = 1 lembar)
       const box = $('#pv-pages'), frag = document.createDocumentFragment();
       for (let i = 1; i <= pdf.numPages; i++) {
         const vp = (await pdf.getPage(i)).getViewport({ scale: 1 });
