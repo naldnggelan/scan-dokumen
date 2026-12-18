@@ -1078,7 +1078,7 @@
     x.save(); x.clip(); x.drawImage(c, 0, 0); x.restore();
     return o.toDataURL('image/jpeg', q);
   }
-  /** Bingkai KTP di PDF: tepi hitam tipis, garis potong putus-putus, label sisi. */
+  /** Bingkai KTP di PDF: tepi hitam tipis, garis potong putus-putus. */
   function drawKtpFrame(doc, X, Y, W, H, side) {
     doc.setDrawColor(17, 24, 39); doc.setLineWidth(0.35);
     doc.roundedRect(X, Y, W, H, 3.2, 3.2, 'S');
@@ -1088,9 +1088,7 @@
     if (doc.setLineDashPattern) doc.setLineDashPattern([1.2, 1.2], 0);
     doc.roundedRect(X - g, Y - g, W + g * 2, H + g * 2, 5, 5, 'S');
     if (doc.setLineDashPattern) doc.setLineDashPattern([], 0);
-    doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(107, 114, 128);
-    doc.text(side === 'belakang' ? 'SISI BELAKANG' : 'SISI DEPAN', X + W / 2, Y + H + g + 4, { align: 'center', charSpace: 0.4 });
-    doc.setTextColor(0, 0, 0); doc.setDrawColor(0, 0, 0);
+    doc.setDrawColor(0, 0, 0);   // v3.5c: tulisan SISI DEPAN / SISI BELAKANG dihapus
   }
 
   function addTextLayer(doc, data, X, Y, mmPerPx) {
