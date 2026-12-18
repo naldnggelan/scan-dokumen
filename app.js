@@ -148,7 +148,7 @@
     if (!$('#sheet').classList.contains('hidden')) { closeSheet(); }
     else if (!$('#busy').classList.contains('hidden')) { /* sedang proses: abaikan */ }
     else {
-      const back = { camera: 'cam-close', crop: 'crop-back', filter: 'filter-back', save: 'save-back', admin: 'admin-back', 'sign-pad': 'sign-pad-back', 'sign-place': 'sign-place-done', merge: 'merge-back', 'sig-cam': 'sigcam-close', 'sig-result': 'sigres-back' }[S.screen];
+      const back = { camera: 'cam-close', crop: 'crop-back', filter: 'filter-back', save: 'save-back', admin: 'admin-back', 'sign-pad': 'sign-pad-back', 'sign-place': 'sign-place-done', merge: 'merge-back', 'sig-cam': 'sigcam-close', 'sig-result': 'sigres-back', preview: 'pv-back' }[S.screen];
       if (back) ACT[back]();
     }
     if (['home', 'login', 'loading'].indexOf(S.screen) === -1 && !S.histPushed) { history.pushState({ sd: 1 }, ''); S.histPushed = true; }
@@ -1383,7 +1383,7 @@
       const d = S.docs.find(x => x.id === el.dataset.id); if (!d) return;
       S.menuDoc = d;
       const diDrive = d.lokasi === 'drive';
-      openSheet(d.nama, '<p class="muted small">' + d.halaman + ' halaman · ' + fmtSize(d.ukuranKb) + ' · ' + esc(fmtDate(d.dibuat)) + (diDrive ? ' · Google Drive Anda' : ' · Arsip aplikasi') + '</p><div class="sheet-list">' + sheetItem('doc-edit', 'Edit dokumen', IC.edit) +
+      openSheet(d.nama, '<p class="muted small">' + d.halaman + ' halaman · ' + fmtSize(d.ukuranKb) + ' · ' + esc(fmtDate(d.dibuat)) + (diDrive ? ' · Google Drive Anda' : ' · Arsip aplikasi') + '</p><div class="sheet-list">' + sheetItem('doc-preview', 'Pratinjau', IC_EYE) + sheetItem('doc-edit', 'Edit dokumen', IC.edit) +
         (diDrive ? sheetItem('doc-open-drive', 'Buka di Google Drive', icCloud(20)) + sheetItem('doc-open', 'Unduh ke HP', IC.down) : sheetItem('doc-open', 'Buka / Unduh', IC.down)) + sheetItem('doc-share', 'Bagikan', IC.share) +
         sheetItem('doc-move-menu', 'Pindahkan ke folder (' + folderOf(d) + ')', IC_FOLDER) +
         sheetItem('doc-rename', 'Ganti nama', IC.edit) + sheetItem('doc-delete', 'Hapus', IC.trash, { danger: true }) + '</div>');
@@ -2309,6 +2309,120 @@
   // v3.4e · cegah zoom cubit di iPhone (Safari mengabaikan user-scalable=no)
   ['gesturestart', 'gesturechange', 'gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
   document.addEventListener('touchmove', e => { if (e.touches.length > 1 || (e.scale && e.scale !== 1)) e.preventDefault(); }, { passive: false });
+
+  const IC_EYE = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+  // ============================================================
+  // v3.5 · PRATINJAU PDF — dokumen tersimpan & sebelum menyimpan (pdf.js)
+  // ============================================================
+  const PV = { pdf: null, blob: null, nama: '', mode: 'doc', zoom: 1, obs: null, seq: 0, raf: 0 };
+  const PV_ZOOM = [1, 1.5, 2, 3];
+  function pvTutup() {
+    PV.seq++;
+    if (PV.obs) { PV.obs.disconnect(); PV.obs = null; }
+    if (PV.pdf) { try { PV.pdf.destroy(); } catch (e) { /* abaikan */ } PV.pdf = null; }
+    $('#pv-pages').innerHTML = '';
+    PV.blob = null;
+  }
+  async function pvRender(wrap) {
+    const n = +wrap.dataset.n, want = PV.zoom, seq = PV.seq;
+    if (!PV.pdf || +wrap.dataset.z === want) return;
+    wrap.dataset.z = want;
+    try {
+      const page = await PV.pdf.getPage(n);
+      if (seq !== PV.seq) return;
+      const base = page.getViewport({ scale: 1 });
+      const px = Math.min(2600, wrap.clientWidth * Math.min(2, window.devicePixelRatio || 1));
+      const vp = page.getViewport({ scale: px / base.width });
+      const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+      await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+      if (seq !== PV.seq || +wrap.dataset.z !== want) return;
+      wrap.innerHTML = ''; wrap.appendChild(c); wrap.classList.add('ok');
+    } catch (e) { wrap.dataset.z = ''; }
+  }
+  function pvTerlihat(wrap) { const r = wrap.getBoundingClientRect(), b = $('#pv-scroll').getBoundingClientRect(); return r.bottom > b.top - 600 && r.top < b.bottom + 600; }
+  function pvSetZoom(z) {
+    const box = $('#pv-scroll'), rel = box.scrollTop / Math.max(1, box.scrollHeight);
+    PV.zoom = z;
+    $('#pv-pages').style.width = (z * 100) + '%';
+    $('#pv-zoom-in').disabled = z >= PV_ZOOM[PV_ZOOM.length - 1];
+    $('#pv-zoom-out').disabled = z <= PV_ZOOM[0];
+    $('#pv-zoom-label').textContent = Math.round(z * 100) + '%';
+    box.scrollTop = rel * box.scrollHeight;
+    $$('#pv-pages .pv-page').forEach(w => { if (pvTerlihat(w)) pvRender(w); });
+  }
+  function pvHalamanAktif() {
+    const box = $('#pv-scroll'), mid = box.getBoundingClientRect().top + box.clientHeight / 3;
+    let n = 1;
+    $$('#pv-pages .pv-page').forEach(w => { if (w.getBoundingClientRect().top <= mid) n = +w.dataset.n; });
+    $('#pv-count').textContent = n + ' / ' + (PV.pdf ? PV.pdf.numPages : 1);
+  }
+  async function bukaPratinjau(blob, nama, info, mode) {
+    pvTutup();
+    const seq = PV.seq;
+    PV.blob = blob; PV.nama = nama; PV.mode = mode; PV.zoom = 1;
+    $('#pv-title').textContent = nama; $('#pv-info').textContent = info;
+    $('#pv-bar-doc').classList.toggle('hidden', mode !== 'doc');
+    $('#pv-bar-save').classList.toggle('hidden', mode !== 'save');
+    $('#pv-drive').classList.toggle('hidden', !(mode === 'doc' && S.menuDoc && S.menuDoc.lokasi === 'drive'));
+    $('#pv-count').textContent = '';
+    show('preview');
+    $('#pv-scroll').scrollTop = 0; $('#pv-scroll').scrollLeft = 0;
+    pvSetZoom(1);
+    busy('Membuka pratinjau…');
+    try {
+      if (!window.pdfjsLib) await loadScript(PDFJS_URL);
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
+      const pdf = await window.pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
+      if (seq !== PV.seq) { pdf.destroy(); idle(); return; }
+      PV.pdf = pdf;
+      const box = $('#pv-pages'), frag = document.createDocumentFragment();
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const vp = (await pdf.getPage(i)).getViewport({ scale: 1 });
+        if (seq !== PV.seq) { idle(); return; }
+        const w = document.createElement('div');
+        w.className = 'pv-page'; w.dataset.n = i; w.style.aspectRatio = vp.width + ' / ' + vp.height;
+        w.innerHTML = '<span class="pv-spin"></span>';
+        const lab = document.createElement('div'); lab.className = 'pv-label'; lab.textContent = 'Halaman ' + i;
+        frag.appendChild(w); frag.appendChild(lab);
+      }
+      box.appendChild(frag);
+      idle();
+      PV.obs = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) pvRender(e.target); }), { root: $('#pv-scroll'), rootMargin: '600px 0px' });
+      $$('#pv-pages .pv-page').forEach(w => PV.obs.observe(w));
+      pvHalamanAktif();
+    } catch (e) {
+      idle(); toast('Pratinjau tidak bisa dibuka: ' + (e.message || 'periksa internet'), true);
+      if (seq === PV.seq) ACT['pv-back']();
+    }
+  }
+  Object.assign(ACT, {
+    'doc-preview': async () => {
+      const d = S.menuDoc; if (!d) return;
+      closeSheet();
+      const f = await fetchDocBlob(d.id);                 // token Drive diminta langsung dari klik
+      if (!f) return;
+      bukaPratinjau(f.blob, d.nama, d.halaman + ' halaman · ' + fmtSize(d.ukuranKb) + ' · ' + (d.lokasi === 'drive' ? 'Google Drive Anda' : 'Arsip aplikasi'), 'doc');
+    },
+    'save-preview': async () => {
+      if (!S.pages.length) return;
+      busy('Menyusun PDF…'); await nextFrame();
+      let blob;
+      try { blob = await buildPdf(); } catch (e) { idle(); toast('Gagal menyusun PDF: ' + e.message, true); return; }
+      idle();
+      bukaPratinjau(blob, currentFileName(), S.pages.length + ' halaman · ' + fmtSize(blob.size / 1024) + ' · ' + S.paper + ' · belum disimpan', 'save');
+    },
+    'pv-back': () => { const m = PV.mode; pvTutup(); if (m === 'save') show('save'); else goHome(); },
+    'pv-zoom-in': () => { const i = PV_ZOOM.indexOf(PV.zoom); if (i < PV_ZOOM.length - 1) pvSetZoom(PV_ZOOM[i + 1]); },
+    'pv-zoom-out': () => { const i = PV_ZOOM.indexOf(PV.zoom); if (i > 0) pvSetZoom(PV_ZOOM[i - 1]); },
+    'pv-download': () => { if (PV.blob) { downloadBlob(PV.blob, PV.nama); toast('PDF diunduh ke HP.'); } },
+    'pv-share': () => { if (PV.blob) shareBlob(PV.blob, PV.nama); },
+    'pv-drive': () => { if (S.menuDoc && S.menuDoc.driveId) window.open(driveViewUrl(S.menuDoc.driveId), '_blank', 'noopener'); },
+    'pv-edit': () => { pvTutup(); goHome(); ACT['doc-edit'](); },
+    'pv-save': () => { pvTutup(); show('save'); ACT['save-pdf'](); }
+  });
+  document.addEventListener('scroll', e => {
+    if (e.target && e.target.id === 'pv-scroll') { cancelAnimationFrame(PV.raf); PV.raf = requestAnimationFrame(pvHalamanAktif); }
+  }, true);
 
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-act]');

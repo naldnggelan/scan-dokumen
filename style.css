@@ -469,3 +469,34 @@ h1, h2, p { margin: 0; }
 
 /* v3.4e · tampilan tidak bisa di-zoom (cubit / ketuk 2x) */
 html, body { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+
+/* ============================================================
+   v3.5 · PRATINJAU PDF
+   ============================================================ */
+#scr-save .section-head { gap: 8px; flex-wrap: wrap; align-items: center; }
+.pv-open { display: inline-flex; align-items: center; gap: 6px; background: #FEF3C7; border: 1.5px solid var(--gold); color: var(--navy); font: inherit; font-size: 13px; font-weight: 700; padding: 6px 12px; border-radius: 999px; cursor: pointer; }
+.pv-screen { background: #1E293B; color: #F8FAFC; display: none; flex-direction: column; height: 100dvh; }
+.pv-screen.active { display: flex; }
+.pv-top { display: flex; align-items: center; gap: 12px; padding: calc(14px + env(safe-area-inset-top)) 14px 12px; background: #0F172A; }
+.pv-top .icon-btn { background: rgba(255,255,255,0.1); color: #FFFFFF; }
+.pv-head { flex: 1; min-width: 0; }
+.pv-title { font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pv-info { font-size: 11px; color: #94A3B8; margin-top: 2px; }
+.pv-body { position: relative; flex: 1; min-height: 0; }
+.pv-scroll { position: absolute; inset: 0; overflow: auto; -webkit-overflow-scrolling: touch; }
+.pv-pages { padding: 16px 16px 90px; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; min-width: 100%; }
+.pv-page { position: relative; width: 100%; background: #FFFFFF; border-radius: 3px; box-shadow: 0 6px 18px rgba(0,0,0,0.35); overflow: hidden; display: flex; align-items: center; justify-content: center; }
+.pv-page canvas { display: block; width: 100%; height: 100%; }
+.pv-label { text-align: center; font-size: 11px; color: #94A3B8; margin: 2px 0 10px; }
+.pv-spin { width: 28px; height: 28px; border-radius: 50%; border: 3px solid #CBD5E1; border-top-color: var(--navy); animation: pvspin 0.8s linear infinite; }
+@keyframes pvspin { to { transform: rotate(360deg); } }
+.pv-count { position: absolute; top: 12px; right: 16px; background: rgba(15,23,42,0.85); color: #FFFFFF; font-size: 12px; font-weight: 700; padding: 5px 10px; border-radius: 999px; pointer-events: none; }
+.pv-count:empty { display: none; }
+.pv-zoom { position: absolute; right: 16px; bottom: 18px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.pv-zoom button { width: 44px; height: 44px; border-radius: 22px; border: 0; background: #FFFFFF; color: var(--navy); display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 12px rgba(0,0,0,0.3); cursor: pointer; }
+.pv-zoom button:disabled { opacity: 0.4; }
+.pv-zoom span { font-size: 11px; font-weight: 700; background: rgba(15,23,42,0.85); color: #FFFFFF; padding: 2px 7px; border-radius: 8px; }
+.pv-bar { display: flex; gap: 4px; padding: 10px 8px calc(16px + env(safe-area-inset-bottom)); background: #0F172A; border-top: 1px solid #334155; }
+.pv-bar > button:not(.btn) { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; background: none; border: 0; color: #E2E8F0; font: inherit; font-size: 11px; font-weight: 600; padding: 4px 0; cursor: pointer; }
+.pv-bar-save { gap: 10px; padding-left: 16px; padding-right: 16px; }
+.pv-bar-save .btn-ghost { background: transparent; color: #E2E8F0; border-color: #475569; }
