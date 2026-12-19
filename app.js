@@ -1004,7 +1004,23 @@
 
   function pdfKey() { return JSON.stringify([S.pages.map(p => p.id + (p.ttd && p.ttd.length ? ':' + p.ttd.map(t => [t.sid, t.x, t.y, t.w].join(',')).join(';') : '')), S.paper, S.quality, S.ocr, S.ktpFrame, S.ktpRound]); }
 
+  /** v3.6: satu proses penyusunan PDF bersama. Penyusunan diam-diam (di latar) bisa "diambil alih" saat tombol ditekan. */
   async function buildPdf() {
+    let k = pdfKey();
+    if (S.lastPdf && S.lastPdf.key === k) return S.lastPdf.blob;
+    const diam = !!S.pdfDiam; S.pdfDiam = false;
+    if (S.pdfJalan) {
+      if (S.pdfJalan.key === k) { if (S.pdfJalan.diam && !diam) { S.pdfJalan.diam = false; busy('Menyusun PDF…', 50); } return S.pdfJalan.promise; }
+      try { await S.pdfJalan.promise; } catch (e) { /* abaikan */ }
+      k = pdfKey();
+      if (S.lastPdf && S.lastPdf.key === k) return S.lastPdf.blob;
+    }
+    const job = { key: k, diam: diam };
+    S.pdfJalan = job;                                  // dipasang dulu: buildPdfInti langsung memeriksa job.diam
+    job.promise = buildPdfInti(k).finally(() => { if (S.pdfJalan === job) S.pdfJalan = null; });
+    return job.promise;
+  }
+  async function buildPdfInti(k0) {
     if (S.lastPdf && S.lastPdf.key === pdfKey()) return S.lastPdf.blob;
     if (!window.jspdf) throw new Error('Pustaka PDF belum termuat. Periksa internet lalu muat ulang.');
     const { jsPDF } = window.jspdf;
@@ -1033,7 +1049,7 @@
       for (let g = 0; g < groups.length; g++) {
         const grp = groups[g];
         const pct = Math.round(10 + (g / groups.length) * (S.ocr ? 80 : 85));
-        busy(S.ocr ? 'Mengenali teks halaman ' + (g + 1) + ' dari ' + groups.length + '…' : 'Menyusun PDF halaman ' + (g + 1) + ' dari ' + groups.length + '…', pct);
+        if (!(S.pdfJalan && S.pdfJalan.diam)) busy(S.ocr ? 'Mengenali teks halaman ' + (g + 1) + ' dari ' + groups.length + '…' : 'Menyusun PDF halaman ' + (g + 1) + ' dari ' + groups.length + '…', pct);
         await nextFrame();
 
         const isKtp = grp[0].ktp;
@@ -1046,11 +1062,19 @@
 
         for (let j = 0; j < grp.length; j++) {
           const p = grp[j];
-          const c = downscale(await blobToCanvas(p.fullBlob), isKtp ? Math.min(Q.max, 1200) : Q.max);
-          const data = isKtp && S.ktpRound ? sudutKtp(c, Q.q) : c.toDataURL('image/jpeg', Q.q);   // v3.5b: sudut melengkung
+          // v3.6: gambar siap-PDF tiap halaman disimpan sementara, jadi simpan ulang tidak mengolah foto lagi
+          const ck = (isKtp ? 'k' + (S.ktpRound ? 1 : 0) + '|' + Math.min(Q.max, 1200) : 'n|' + Q.max) + '|' + Q.q;
+          const memo = PDF_IMG.get(p.fullBlob) || {};
+          let im = worker ? null : memo[ck], c = null;
+          if (!im) {
+            c = downscale(await blobToCanvas(p.fullBlob), isKtp ? Math.min(Q.max, 1200) : Q.max);
+            im = { data: isKtp && S.ktpRound ? sudutKtp(c, Q.q) : c.toDataURL('image/jpeg', Q.q), w: c.width, h: c.height };   // v3.5b: sudut melengkung
+            memo[ck] = im; PDF_IMG.set(p.fullBlob, memo);
+          }
+          const data = im.data;
           let X, Y, Wm, Hm;
           if (isKtp) { Wm = 85.6; Hm = 54; X = (pw - Wm) / 2; Y = 28 + j * (Hm + 24); }
-          else { const s = Math.min(pw / c.width, ph / c.height); Wm = c.width * s; Hm = c.height * s; X = (pw - Wm) / 2; Y = (ph - Hm) / 2; }
+          else { const s = Math.min(pw / im.w, ph / im.h); Wm = im.w * s; Hm = im.h * s; X = (pw - Wm) / 2; Y = (ph - Hm) / 2; }
           doc.addImage(data, 'JPEG', X, Y, Wm, Hm, undefined, 'FAST');
           (p.ttd || []).forEach(t => doc.addImage(t.data, 'PNG', X + t.x * Wm, Y + t.y * Hm, t.w * Wm, t.w * Wm / t.ar, undefined, 'FAST'));   // tanda tangan
           if (isKtp) drawKtpFrame(doc, X, Y, Wm, Hm, p.side || (j ? 'belakang' : 'depan'));
@@ -1064,7 +1088,7 @@
       if (worker) worker.terminate();
     }
     const blob = doc.output('blob');
-    S.lastPdf = { key: pdfKey(), blob: blob };
+    if (pdfKey() === k0) S.lastPdf = { key: k0, blob: blob };   // v3.6: hanya disimpan bila halaman tidak berubah selama disusun
     return blob;
   }
 
@@ -1119,6 +1143,8 @@
       if (!driveInfo()) { S.afterDrive = null; openDriveIntro(); return; }   // pertama kali: penjelasan dulu
       try { await driveRequestToken(); } catch (e) { toast(e.message, true); return; }
     }
+    const folderJanji = driveSubfolder(S.saveFolder || 'Lainnya');   // v3.6: berjalan bersamaan dengan menyusun PDF
+    folderJanji.catch(() => {});
     let blob;
     try { blob = await buildPdf(); }
     catch (e) { idle(); toast('Gagal menyusun PDF: ' + e.message, true); return; }
@@ -1128,21 +1154,24 @@
     let f;
     try {
       busy('Menyiapkan folder di Google Drive Anda…', 0);
-      const folder = await driveSubfolder(folderNama);
+      const folder = await folderJanji;
       busy('Mengunggah ke Google Drive Anda…', 0);
       f = await driveUpload(blob, nama, folder, p => busy('Mengunggah ke Google Drive Anda…', Math.round(p * 100)));
     } catch (e) {
       idle(); toast(e.message + ' — PDF masih ada di HP, tekan tombol bagikan untuk menyimpan.', true); return;
     }
-    busy('Mencatat di riwayat…', 100);
-    const r = await api('doc.register', {
-      driveId: f.id, nama: f.name || nama, halaman: S.pages.length, ocr: S.ocr, kertas: S.paper, ukuranKb: Math.round(blob.size / 1024), folder: folderNama
+    const halaman = S.pages.length;
+    // v3.6: PDF sudah aman di Drive → kartu "Tersimpan" langsung tampil, riwayat dicatat di latar belakang
+    const catat = api('doc.register', {
+      driveId: f.id, nama: f.name || nama, halaman: halaman, ocr: S.ocr, kertas: S.paper, ukuranKb: Math.round(blob.size / 1024), folder: folderNama
     });
     idle();
-    const doc = r.success ? r.data : { id: '', nama: f.name || nama, halaman: S.pages.length, lokasi: 'drive', driveId: f.id };
-    if (r.success) S.docs.unshift(r.data);
-    else toast('PDF sudah tersimpan di Google Drive Anda, tapi belum tercatat di riwayat: ' + r.message, true);
-    const halaman = S.pages.length;
+    simpanCache(f.id, blob);
+    catat.then(r => {
+      if (r && r.success) { S.docs.unshift(r.data); renderDocs(); }
+      else toast('PDF sudah tersimpan di Google Drive Anda, tapi belum tercatat di riwayat: ' + ((r && r.message) || 'periksa internet'), true);
+    }, () => toast('PDF sudah tersimpan di Google Drive Anda, tapi belum tercatat di riwayat. Periksa internet lalu muat ulang.', true));
+    const doc = { nama: f.name || nama };
     try { localStorage.setItem(LS_LASTFOLDER, folderNama); } catch (e) { /* abaikan */ }
     S.pages = []; S.lastPdf = null; S.queue = []; S.saveFolder = null;
     $('#file-name').value = '';
@@ -1219,9 +1248,10 @@
   /** Folder "Scan Dokumen" di Drive pengguna: pakai yang tersimpan, cari, atau buat baru. */
   async function driveFolder() {
     const info = driveInfo();
+    if (info && info.folderId && folderBaruDicek(info.folderId)) return info.folderId;   // v3.6
     if (info && info.folderId) {
       const r = await gfetch(DRIVE_API + '/' + encodeURIComponent(info.folderId) + '?fields=id,trashed');
-      if (r.ok) { const j = await r.json(); if (!j.trashed) return info.folderId; }
+      if (r.ok) { const j = await r.json(); if (!j.trashed) { tandaiFolder(info.folderId); return info.folderId; } }
     }
     const q = encodeURIComponent("name='Scan Dokumen' and mimeType='application/vnd.google-apps.folder' and trashed=false");
     let r = await gfetch(DRIVE_API + '?q=' + q + '&spaces=drive&pageSize=1&fields=files(id)');
@@ -1238,9 +1268,10 @@
   async function driveSubfolder(nama) {
     const root = await driveFolder();
     const info = driveInfo() || {}, sub = info.sub || {};
+    if (sub[nama] && folderBaruDicek(sub[nama])) return sub[nama];   // v3.6
     if (sub[nama]) {
       const r = await gfetch(DRIVE_API + '/' + encodeURIComponent(sub[nama]) + '?fields=id,trashed');
-      if (r.ok) { const j = await r.json(); if (!j.trashed) return sub[nama]; }
+      if (r.ok) { const j = await r.json(); if (!j.trashed) { tandaiFolder(sub[nama]); return sub[nama]; } }
     }
     const qn = nama.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
     const q = encodeURIComponent("name='" + qn + "' and mimeType='application/vnd.google-apps.folder' and '" + root + "' in parents and trashed=false");
@@ -1260,6 +1291,7 @@
   async function driveUpload(blob, nama, folderId, onPct) {
     const meta = { name: nama, mimeType: 'application/pdf', parents: [folderId] };
     const up = 'https://www.googleapis.com/upload/drive/v3/files';
+    if (blob.size <= 5 * 1024 * 1024) return driveUploadSekali(up, meta, blob, onPct);   // v3.6: ≤ 5 MB cukup 1 permintaan
     const r = await gfetch(up + '?uploadType=resumable&fields=id,name', {
       method: 'POST', headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': 'application/pdf' }, body: JSON.stringify(meta)
     });
@@ -1286,6 +1318,8 @@
     });
   }
   async function fetchDriveBlob(d) {
+    const ada = PDF_CACHE.get(d.driveId);           // v3.6: tidak perlu unduh ulang
+    if (ada) return { blob: ada, nama: d.nama };
     const tok = ensureDriveToken();                 // dipanggil langsung dari klik
     busy('Mengambil dokumen dari Google Drive…');
     try {
@@ -1294,7 +1328,8 @@
       if (r.status === 404) throw new Error('File tidak ditemukan di Google Drive akun ini. Mungkin sudah dihapus atau Anda memilih akun Google lain.');
       if (!r.ok) throw new Error('Gagal mengambil file dari Google Drive (' + r.status + ').');
       const blob = await r.blob(); idle();
-      return { blob: new Blob([blob], { type: 'application/pdf' }), nama: d.nama };
+      const pdfBlob = new Blob([blob], { type: 'application/pdf' }); simpanCache(d.driveId, pdfBlob);
+      return { blob: pdfBlob, nama: d.nama };
     } catch (e) { idle(); toast(e.message, true); return null; }
   }
   function driveViewUrl(id) { return 'https://drive.google.com/file/d/' + encodeURIComponent(id) + '/view'; }
@@ -1803,11 +1838,13 @@
     $('#merge-go').disabled = sel.length < 2;
   }
   async function ambilBytesDok(d) {
+    if (d.lokasi === 'drive' && PDF_CACHE.has(d.driveId)) return new Uint8Array(await PDF_CACHE.get(d.driveId).arrayBuffer());   // v3.6
     if (d.lokasi === 'drive') {
       const r = await gfetch(DRIVE_API + '/' + encodeURIComponent(d.driveId) + '?alt=media');
       if (r.status === 404) throw new Error(d.nama + ' tidak ditemukan di Google Drive akun ini.');
       if (!r.ok) throw new Error('Gagal mengambil ' + d.nama + ' (' + r.status + ').');
-      return new Uint8Array(await r.arrayBuffer());
+      const buf = await r.arrayBuffer(); simpanCache(d.driveId, new Blob([buf], { type: 'application/pdf' }));
+      return new Uint8Array(buf);
     }
     const r = await api('doc.get', { id: d.id });
     if (!r.success) throw new Error(r.message);
@@ -2199,7 +2236,7 @@
     $('#scr-save .bar-title').textContent = on ? 'Edit Dokumen' : 'Simpan Dokumen';
   }
   function startEdit(d) {
-    const tok = d.lokasi === 'drive' ? ensureDriveToken() : null;   // langsung dari klik
+    const tok = d.lokasi === 'drive' && !PDF_CACHE.has(d.driveId) ? ensureDriveToken() : null;   // langsung dari klik
     closeSheet(); busy('Mengambil dokumen…');
     (async () => {
       try {
@@ -2259,11 +2296,16 @@
         }
       }
     } catch (e) { idle(); toast(e.message, true); return; }
-    busy('Mencatat di riwayat…', 100);
-    const r = await api('doc.update', { id: d.id, nama: nama, halaman: halaman, ukuranKb: Math.round(blob.size / 1024), kertas: S.paper, ocr: S.ocr, folder: folderNama });
+    // v3.6: file di Drive sudah diperbarui → riwayat diperbarui langsung di layar, dicatat ke server di latar belakang
     idle();
-    if (r.success) { const i = S.docs.findIndex(x => x.id === d.id); if (i >= 0) S.docs[i] = r.data; }
-    else toast('File di Google Drive sudah diperbarui, tapi riwayat belum: ' + r.message, true);
+    simpanCache(d.driveId, blob);
+    const i0 = S.docs.findIndex(x => x.id === d.id);
+    if (i0 >= 0) S.docs[i0] = Object.assign({}, S.docs[i0], { nama: /\.pdf$/i.test(nama) ? nama : nama + '.pdf', halaman: halaman, ukuranKb: Math.round(blob.size / 1024), kertas: S.paper, folder: folderNama });
+    api('doc.update', { id: d.id, nama: nama, halaman: halaman, ukuranKb: Math.round(blob.size / 1024), kertas: S.paper, ocr: S.ocr, folder: folderNama }).then(r => {
+      if (r && r.success) { const i = S.docs.findIndex(x => x.id === d.id); if (i >= 0) { S.docs[i] = r.data; renderDocs(); } }
+      else toast('File di Google Drive sudah diperbarui, tapi riwayat belum: ' + ((r && r.message) || 'periksa internet'), true);
+    }, () => toast('File di Google Drive sudah diperbarui, tapi riwayat belum. Periksa internet lalu muat ulang.', true));
+    const r = { success: i0 >= 0, data: S.docs[i0] };
     try { localStorage.setItem(LS_LASTFOLDER, folderNama); } catch (e) { /* abaikan */ }
     bersihkanDraf();
     goHome(); renderDocs();
@@ -2283,7 +2325,7 @@
         t.x = Math.max(0, Math.min(1 - t.w, (ncx - wpx / 2) / W1));
         t.y = Math.max(0, Math.min(1 - hpx / H1, (ncy - hpx / 2) / H1));
       });
-      Object.assign(p, { fullBlob: blob, srcBlob: blob, quad: [{ x: 0, y: 0 }, { x: W1, y: 0 }, { x: W1, y: H1 }, { x: 0, y: H1 }], filterId: 'asli', brightness: 0, w: W1, h: H1, thumbUrl: downscale(r, 320).toDataURL('image/jpeg', 0.75) });
+      Object.assign(p, { id: uid(), fullBlob: blob, srcBlob: blob, quad: [{ x: 0, y: 0 }, { x: W1, y: 0 }, { x: W1, y: H1 }, { x: 0, y: H1 }], filterId: 'asli', brightness: 0, w: W1, h: H1, thumbUrl: downscale(r, 320).toDataURL('image/jpeg', 0.75) });
       S.lastPdf = null;
     } catch (e) { toast('Halaman tidak bisa diputar.', true); }
     idle(); renderPages();
@@ -2435,6 +2477,50 @@
   document.addEventListener('scroll', e => {
     if (e.target && e.target.id === 'pv-scroll') { cancelAnimationFrame(PV.raf); PV.raf = requestAnimationFrame(pvHalamanAktif); }
   }, true);
+
+  // ============================================================
+  // v3.6 · LEBIH CEPAT — susun PDF di latar, cache PDF & gambar halaman, unggah 1 kali, folder dicek sekali
+  // ============================================================
+  const PDF_IMG = new WeakMap();                     // fullBlob → { kunci: { data, w, h } }
+  const PDF_CACHE = new Map();                       // driveId → Blob PDF (maks 4, ≤ 25 MB)
+  function simpanCache(id, blob) {
+    if (!id || !blob || blob.size > 25 * 1024 * 1024) return;
+    PDF_CACHE.delete(id); PDF_CACHE.set(id, blob);
+    while (PDF_CACHE.size > 4) PDF_CACHE.delete(PDF_CACHE.keys().next().value);
+  }
+  const FOLDER_OK = {};
+  function tandaiFolder(id) { FOLDER_OK[id] = Date.now(); }
+  function folderBaruDicek(id) { return FOLDER_OK[id] && Date.now() - FOLDER_OK[id] < 10 * 60 * 1000; }
+  function driveUploadSekali(up, meta, blob, onPct) {
+    const b = 'sd' + Date.now();
+    const body = new Blob(['--' + b + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) + '\r\n--' + b + '\r\nContent-Type: application/pdf\r\n\r\n', blob, '\r\n--' + b + '--']);
+    return new Promise((resolve, reject) => {
+      const x = new XMLHttpRequest();
+      x.open('POST', up + '?uploadType=multipart&fields=id,name');
+      x.setRequestHeader('Authorization', 'Bearer ' + DRV.token);
+      x.setRequestHeader('Content-Type', 'multipart/related; boundary=' + b);
+      x.upload.onprogress = e => { if (e.lengthComputable && onPct) onPct(e.loaded / e.total); };
+      x.onload = () => {
+        if (x.status === 401) { DRV.token = ''; DRV.exp = 0; reject(new Error('Izin Google Drive kedaluwarsa. Coba lagi.')); return; }
+        if (x.status >= 200 && x.status < 300) { try { resolve(JSON.parse(x.responseText)); } catch (e) { reject(new Error('Jawaban Google Drive tidak terbaca.')); } }
+        else reject(new Error('Unggah ke Google Drive gagal (' + x.status + ').'));
+      };
+      x.onerror = () => reject(new Error('Koneksi terputus saat mengunggah.'));
+      x.send(body);
+    });
+  }
+  // Susun PDF diam-diam saat pengguna masih di layar Simpan (berhenti sejenak setiap ada sentuhan/ketikan)
+  const PRE = { sentuh: 0, gagal: '' };
+  ['pointerdown', 'keydown', 'input'].forEach(ev => document.addEventListener(ev, () => { PRE.sentuh = Date.now(); }, true));
+  setInterval(() => {
+    if (S.screen !== 'save' || !S.pages.length || S.ocr || S.pdfJalan || !window.jspdf) return;
+    if (!$('#busy').classList.contains('hidden') || !$('#sheet').classList.contains('hidden')) return;
+    if (Date.now() - PRE.sentuh < 1200) return;
+    const k = pdfKey();
+    if ((S.lastPdf && S.lastPdf.key === k) || PRE.gagal === k) return;
+    S.pdfDiam = true;
+    buildPdf().catch(() => { PRE.gagal = k; });
+  }, 700);
 
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-act]');
