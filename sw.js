@@ -5,7 +5,7 @@
    pakai salinan tersimpan bila offline. API GAS & CDN tidak disentuh.
    Naikkan VERSI setiap ada update besar agar cache lama dibersihkan.
    ============================================================ */
-const VERSI = 'scan-dokumen-v27';
+const VERSI = 'scan-dokumen-v28';
 const SHELL = [
   './',
   './index.html',

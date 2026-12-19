@@ -1067,12 +1067,14 @@
         for (let j = 0; j < grp.length; j++) {
           const p = grp[j];
           // v3.6: gambar siap-PDF tiap halaman disimpan sementara, jadi simpan ulang tidak mengolah foto lagi
-          const ck = (isKtp ? 'k' + (S.ktpRound ? 1 : 0) + '|' + Math.min(Q.max, 1200) : 'n|' + Q.max) + '|' + Q.q;
+          // v3.9g: KTP disimpan penuh (lebar hasil luruskan, 1600 px) dengan mutu JPEG tinggi agar tidak buram saat dibuka besar
+          const ktpPx = MAX_KTP, ktpQ = Math.max(Q.q, 0.9), qq = isKtp ? ktpQ : Q.q;
+          const ck = (isKtp ? 'k' + (S.ktpRound ? 1 : 0) + '|' + ktpPx : 'n|' + Q.max) + '|' + qq;
           const memo = PDF_IMG.get(p.fullBlob) || {};
           let im = worker ? null : memo[ck], c = null;
           if (!im) {
-            c = downscale(await blobToCanvas(p.fullBlob), isKtp ? Math.min(Q.max, 1200) : Q.max);
-            im = { data: isKtp && S.ktpRound ? sudutKtp(c, Q.q) : c.toDataURL('image/jpeg', Q.q), w: c.width, h: c.height };   // v3.5b: sudut melengkung
+            c = downscale(await blobToCanvas(p.fullBlob), isKtp ? ktpPx : Q.max);
+            im = { data: isKtp && S.ktpRound ? sudutKtp(c, qq) : c.toDataURL('image/jpeg', qq), w: c.width, h: c.height };   // v3.5b: sudut melengkung
             memo[ck] = im; PDF_IMG.set(p.fullBlob, memo);
           }
           const data = im.data;
@@ -2386,7 +2388,7 @@
   // v3.5 · PRATINJAU PDF — dokumen tersimpan & sebelum menyimpan (pdf.js)
   // ============================================================
   const PV = { pdf: null, blob: null, nama: '', mode: 'doc', zoom: 1, obs: null, seq: 0, raf: 0 };
-  const PV_ZOOM = [1, 1.5, 2, 3];
+  const PV_ZOOM = [1, 1.5, 2, 3, 4];
   function pvTutup() {
     PV.seq++;
     if (PV.obs) { PV.obs.disconnect(); PV.obs = null; }
@@ -2402,7 +2404,9 @@
       const page = await PV.pdf.getPage(n);
       if (seq !== PV.seq) return;
       const base = page.getViewport({ scale: 1 });
-      const px = Math.min(2600, wrap.clientWidth * Math.min(2, window.devicePixelRatio || 1));
+      // v3.9g: tajam saat diperbesar — ikut kepadatan layar, digambar 2× lebih rapat di layar biasa, batas per luas (bukan 2600 px)
+      const dpr = Math.max(1, window.devicePixelRatio || 1), rapat = dpr < 2 ? 2 : 1, rasio = base.height / base.width;
+      const px = Math.max(300, Math.min(wrap.clientWidth * dpr * rapat, 8192, Math.sqrt(16e6 / rasio)));
       const vp = page.getViewport({ scale: px / base.width });
       const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
       await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
@@ -2459,7 +2463,11 @@
       }
       box.appendChild(frag);
       idle();
-      PV.obs = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) pvRender(e.target); }), { root: $('#pv-scroll'), rootMargin: '600px 0px' });
+      PV.obs = new IntersectionObserver(es => es.forEach(e => {
+        if (e.isIntersecting) { pvRender(e.target); return; }
+        const c = e.target.querySelector('canvas');   // v3.9g: lepaskan gambar besar yang jauh dari layar (hemat memori)
+        if (c && c.width * c.height > 4e6) { c.width = c.height = 0; e.target.innerHTML = '<span class="pv-spin"></span>'; e.target.classList.remove('ok'); e.target.dataset.z = ''; }
+      }), { root: $('#pv-scroll'), rootMargin: '600px 0px' });
       $$('#pv-pages .pv-page').forEach(w => PV.obs.observe(w));
       pvHalamanAktif();
     } catch (e) {
