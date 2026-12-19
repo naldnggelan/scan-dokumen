@@ -1048,6 +1048,7 @@
     }
 
     let doc = null;
+    const lapisSimpan = [];   // v3.9d: baris teks tiap lembar, disimpan di dalam PDF agar bisa diedit lagi
     try {
       for (let g = 0; g < groups.length; g++) {
         const grp = groups[g];
@@ -1080,6 +1081,7 @@
           else { const s = Math.min(pw / im.w, ph / im.h); Wm = im.w * s; Hm = im.h * s; X = (pw - Wm) / 2; Y = (ph - Hm) / 2; }
           doc.addImage(data, 'JPEG', X, Y, Wm, Hm, undefined, 'FAST');
           drawTeks(doc, p, X, Y, Wm, Hm);   // v3.8: teks & tutupan
+          if (!isKtp && p.lapisTeks && p.lapisTeks.length) lapisSimpan[g] = lapisUntukPdf(p, X, Y, Wm, Hm, pw, ph);   // v3.9d
           (p.ttd || []).forEach(t => doc.addImage(t.data, 'PNG', X + t.x * Wm, Y + t.y * Hm, t.w * Wm, t.w * Wm / t.ar, undefined, 'FAST'));   // tanda tangan
           if (isKtp) drawKtpFrame(doc, X, Y, Wm, Hm, p.side || (j ? 'belakang' : 'depan'));
           if (worker) {
@@ -1091,6 +1093,7 @@
     } finally {
       if (worker) worker.terminate();
     }
+    simpanLapisKePdf(doc, lapisSimpan);   // v3.9d
     const blob = doc.output('blob');
     if (pdfKey() === k0) S.lastPdf = { key: k0, blob: blob };   // v3.6: hanya disimpan bila halaman tidak berubah selama disusun
     return blob;
@@ -1799,7 +1802,8 @@
       const n = pdf.numPages;
       if (n > 60) throw new Error('PDF berisi ' + n + ' halaman (maks 60).');
       const LAPTOP = isLaptop(); let dariApl = false;   // v3.9: lapisan teks untuk Edit teks (laptop saja)
-      if (LAPTOP) { try { const md = await pdf.getMetadata(); dariApl = /jsPDF/i.test((md && md.info && md.info.Producer) || ''); } catch (e) { /* abaikan */ } }
+      let lapisPdf = null;   // v3.9d: baris teks yang disimpan aplikasi di dalam PDF
+      if (LAPTOP) { try { const md = await pdf.getMetadata(); dariApl = /jsPDF/i.test((md && md.info && md.info.Producer) || ''); lapisPdf = bacaLapisDariPdf(md && md.info && md.info.Keywords); } catch (e) { /* abaikan */ } }
       for (let i = 1; i <= n; i++) {
         busy('Mengimpor halaman ' + i + ' dari ' + n + '…', Math.round((i - 1) / n * 100));
         await nextFrame();
@@ -1809,7 +1813,7 @@
         x.fillStyle = '#FFFFFF'; x.fillRect(0, 0, c.width, c.height);
         await pg.render({ canvasContext: x, viewport: vp }).promise;
         let lapis = null;
-        if (LAPTOP) { try { lapis = await bacaLapisTeks(pg, v1, dariApl); } catch (e) { lapis = null; } }
+        if (LAPTOP) { try { lapis = lapisPdf && lapisPdf[i - 1] ? lapisPdf[i - 1] : await bacaLapisTeks(pg, v1, dariApl); } catch (e) { lapis = null; } }
         const blob = await canvasToBlob(c, 'image/jpeg', 0.9);
         S.pages.push({
           id: uid(), fullBlob: blob, srcBlob: blob, quad: [{ x: 0, y: 0 }, { x: c.width, y: 0 }, { x: c.width, y: c.height }, { x: 0, y: c.height }],
@@ -2679,6 +2683,31 @@
       const top = s.bl - s.fh * s.asc;
       return { x: x / vw, y: top / vh, w: w / vw, h: s.fh * (s.asc - s.desc) / vh, bl: s.bl / vh, fs: s.fh / vw, text: text, bold: s.bold, serif: s.serif, sx: Math.max(0.5, Math.min(1.4, ukur > 0 ? w / ukur : 1)) };
     });
+  }
+  // v3.9d · baris teks ikut tersimpan di dalam PDF (kata kunci dokumen), jadi file hasil simpan tetap bisa diedit di laptop
+  const LAPIS_TANDA = 'SDTEKS1:';
+  /** Baris teks halaman versi terkini (sesudah diedit), dalam pecahan lembar PDF. */
+  function lapisUntukPdf(p, X, Y, Wm, Hm, pw, ph) {
+    const r5 = v => Math.round(v * 1e5) / 1e5, ed = p.teks || [];
+    return p.lapisTeks.map((b, k) => {
+      const tutup = ed.some(t => t.type === 'cover' && t.src === k), t = ed.find(q => q.type === 'text' && q.src === k);
+      if (tutup && !t) return null;                                           // baris dihapus
+      const n = t ? Object.assign({}, b, { text: t.text, fs: t.fs, bold: t.bold, tinta: t.color, w: Math.max(b.w, txLebar(t.text, b.serif, t.bold) * t.fs * (b.sx || 1)) }) : b;
+      const o = { x: r5((X + n.x * Wm) / pw), y: r5((Y + n.y * Hm) / ph), w: r5(n.w * Wm / pw), h: r5(n.h * Hm / ph), bl: r5((Y + n.bl * Hm) / ph), fs: r5(n.fs * Wm / pw), text: n.text, bold: !!n.bold, serif: !!n.serif, sx: r5(n.sx || 1) };
+      if (n.tinta) o.tinta = n.tinta;
+      return o;
+    }).filter(Boolean);
+  }
+  function simpanLapisKePdf(doc, lapis) {
+    if (!doc || !lapis.some(a => a && a.length)) return;
+    try {
+      const s = btoa(unescape(encodeURIComponent(JSON.stringify({ v: 1, p: Array.from(lapis, a => a || null) }))));
+      if (s.length < 800000) doc.setProperties({ keywords: LAPIS_TANDA + s });
+    } catch (e) { /* tidak disimpan: PDF tetap normal */ }
+  }
+  function bacaLapisDariPdf(kw) {
+    kw = String(kw || ''); if (kw.indexOf(LAPIS_TANDA) !== 0) return null;
+    try { const o = JSON.parse(decodeURIComponent(escape(atob(kw.slice(LAPIS_TANDA.length))))); return o && o.v === 1 && Array.isArray(o.p) ? o.p : null; } catch (e) { return null; }
   }
   function txSnap() { TX.undo.push(JSON.stringify(TX.items)); if (TX.undo.length > 60) TX.undo.shift(); $('#tx-undo').disabled = false; }
   function txLapis() { const p = S.pages[TX.i]; return (p && p.lapisTeks) || []; }
