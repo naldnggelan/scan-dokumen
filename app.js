@@ -1049,6 +1049,7 @@
 
     let doc = null;
     const lapisSimpan = [];   // v3.9d: baris teks tiap lembar, disimpan di dalam PDF agar bisa diedit lagi
+    const vektor = [];        // v3.9j: lembar yang disalin dari PDF asli (tetap huruf asli, tidak jadi gambar)
     try {
       for (let g = 0; g < groups.length; g++) {
         const grp = groups[g];
@@ -1066,6 +1067,12 @@
 
         for (let j = 0; j < grp.length; j++) {
           const p = grp[j];
+          if (!isKtp && grp.length === 1 && p.pdfHal && p.pdfHal.bytes && !VEKTOR_MATI) {   // v3.9j
+            const s = Math.min(pw / p.w, ph / p.h), Wm = p.w * s, Hm = p.h * s, X = (pw - Wm) / 2, Y = (ph - Hm) / 2;
+            vektor[g] = { p: p, X: X, Y: Y, Wm: Wm, Hm: Hm, pw: pw, ph: ph };
+            if (p.lapisTeks && p.lapisTeks.length) lapisSimpan[g] = lapisUntukPdf(p, X, Y, Wm, Hm, pw, ph);
+            continue;
+          }
           // v3.6: gambar siap-PDF tiap halaman disimpan sementara, jadi simpan ulang tidak mengolah foto lagi
           // v3.9g: KTP disimpan penuh (lebar hasil luruskan, 1600 px) dengan mutu JPEG tinggi agar tidak buram saat dibuka besar
           const ktpPx = MAX_KTP, ktpQ = Math.max(Q.q, 0.9), qq = isKtp ? ktpQ : Q.q;
@@ -1096,9 +1103,62 @@
       if (worker) worker.terminate();
     }
     simpanLapisKePdf(doc, lapisSimpan);   // v3.9d
-    const blob = doc.output('blob');
+    let blob = doc.output('blob');
+    if (vektor.some(Boolean)) {   // v3.9j: tempel halaman asli (vektor) + tutupan/teks/tanda tangan
+      try { blob = await pdfVektor(blob, vektor); }
+      catch (e) { console.warn('Simpan vektor gagal, memakai gambar:', e); VEKTOR_MATI = true; try { return await buildPdfInti(k0); } finally { VEKTOR_MATI = false; } }
+    }
     if (pdfKey() === k0) S.lastPdf = { key: k0, blob: blob };   // v3.6: hanya disimpan bila halaman tidak berubah selama disusun
     return blob;
+  }
+
+  // v3.9j · SIMPAN-VEKTOR — halaman dari PDF asli disalin apa adanya (huruf tetap tajam), lalu tutupan, teks & tanda tangan ditempel di atasnya
+  let VEKTOR_MATI = false;
+  async function pdfVektor(blob, vektor) {
+    if (!window.PDFLib) await loadScript(PDFLIB_URL);
+    const L = window.PDFLib, k = 72 / 25.4;
+    const dasar = await L.PDFDocument.load(await blob.arrayBuffer());
+    const out = await L.PDFDocument.create(), n = dasar.getPageCount();
+    const salin = await out.copyPages(dasar, Array.from({ length: n }, (_, i) => i));
+    const sumber = new Map(), font = {}, png = new Map();
+    const ambilFont = async nm => font[nm] || (font[nm] = await out.embedFont(L.StandardFonts[nm]));
+    const warna = h => { const c = hexRgb(h); return L.rgb(c[0] / 255, c[1] / 255, c[2] / 255); };
+    for (let g = 0; g < n; g++) {
+      const v = vektor[g];
+      if (!v) { out.addPage(salin[g]); continue; }
+      const p = v.p, b = p.pdfHal.bytes;
+      let src = sumber.get(b);
+      if (!src) { src = await L.PDFDocument.load(b, { ignoreEncryption: true }); sumber.set(b, src); }
+      const sp = src.getPage(p.pdfHal.n - 1);
+      if (((sp.getRotation().angle || 0) % 360 + 360) % 360) throw new Error('halaman berputar');
+      const cb = sp.getCropBox();
+      const emb = await out.embedPage(sp, { left: cb.x, bottom: cb.y, right: cb.x + cb.width, top: cb.y + cb.height });
+      const PH = v.ph * k, pg = out.addPage([v.pw * k, PH]);
+      const X = v.X * k, W = v.Wm * k, H = v.Hm * k, T = v.Y * k;   // T = jarak tepi atas
+      pg.drawPage(emb, { x: X, y: PH - T - H, width: W, height: H });
+      const teks = p.teks || [];
+      teks.forEach(t => { if (t.type === 'cover') pg.drawRectangle({ x: X + t.x * W, y: PH - T - (t.y + t.h) * H, width: t.w * W, height: t.h * H, color: warna(t.bg) }); });
+      for (const t of teks) {
+        if (t.type !== 'text' || !String(t.text || '').trim()) continue;
+        const nm = t.font === 'times' ? (t.bold ? 'TimesRomanBold' : 'TimesRoman') : (t.bold ? 'HelveticaBold' : 'Helvetica');
+        const f = await ambilFont(nm), size = Math.max(2, t.fs * v.Wm / 0.3528);
+        const x0 = X + t.x * W, y0 = t.bl != null ? PH - T - t.bl * H : PH - T - t.y * H - f.heightAtSize(size, { descender: false });
+        const sx = t.sx && t.sx !== 1 ? t.sx : 1;
+        try {
+          if (sx !== 1) pg.pushOperators(L.pushGraphicsState(), L.concatTransformationMatrix(sx, 0, 0, 1, x0 * (1 - sx), 0));
+          pg.drawText(String(t.text), { x: x0, y: y0, size: size, font: f, color: warna(t.color) });
+        } catch (e) { /* karakter tidak didukung */ }
+        finally { if (sx !== 1) pg.pushOperators(L.popGraphicsState()); }
+      }
+      for (const t of (p.ttd || [])) {
+        let im = png.get(t.data); if (!im) { im = await out.embedPng(t.data); png.set(t.data, im); }
+        const w = t.w * W, h = w / t.ar;
+        pg.drawImage(im, { x: X + t.x * W, y: PH - T - t.y * H - h, width: w, height: h });
+      }
+    }
+    const kw = dasar.getKeywords(); if (kw) out.setKeywords([kw]);
+    out.setProducer('Scan Dokumen'); out.setCreator('Scan Dokumen');
+    return new Blob([await out.save()], { type: 'application/pdf' });
   }
 
   /** v3.5b · Potong gambar KTP dengan sudut melengkung (jari-jari 3,18 mm dari 85,6 mm); luar lengkungan putih. */
@@ -1800,7 +1860,8 @@
     try {
       if (!window.pdfjsLib) await loadScript(PDFJS_URL);
       window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
-      try { pdf = await window.pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise; }
+      const mentah = new Uint8Array(await file.arrayBuffer());   // v3.9j: byte asli disimpan untuk simpan-vektor
+      try { pdf = await window.pdfjsLib.getDocument({ data: mentah.slice() }).promise; }
       catch (e) { throw new Error(e && e.name === 'PasswordException' ? 'PDF ini dikunci sandi.' : 'File bukan PDF yang bisa dibaca.'); }
       const n = pdf.numPages;
       if (n > 60) throw new Error('PDF berisi ' + n + ' halaman (maks 60).');
@@ -1824,7 +1885,7 @@
           ktp: false, side: '', filterId: 'asli', brightness: 0, w: c.width, h: c.height,
           thumbUrl: downscale(c, 320).toDataURL('image/jpeg', 0.75), origin: 'pdf'
         });
-        if (lapis && lapis.length) { const pp = S.pages[S.pages.length - 1]; pp.lapisTeks = lapis; pp.pdfHal = { pdf: pdf, n: i }; simpanPdf = true; }   // v3.9i: sumber tajam untuk Edit Teks
+        if (lapis && lapis.length) { const pp = S.pages[S.pages.length - 1]; pp.lapisTeks = lapis; pp.pdfHal = { pdf: pdf, n: i, bytes: mentah }; simpanPdf = true; }   // v3.9i: sumber tajam untuk Edit Teks
         if (pg.cleanup) pg.cleanup();
       }
       S.lastPdf = null;
