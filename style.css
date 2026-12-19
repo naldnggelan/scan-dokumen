@@ -640,3 +640,24 @@ html, body { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; text-siz
 }
 @keyframes ld-kilau { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
 @media (prefers-reduced-motion: reduce) { .ld-sk i { animation: none; } .ld-spin { animation-duration: 2.5s; } }
+
+/* v3.9c · LOADING + LOGIN JADI SATU HALAMAN — khusus laptop */
+.lg-panel { display: none; }
+@media (min-width: 1024px) {
+  #scr-login.screen { max-width: none; margin: 0; padding: 0; }
+  #scr-login.screen.active { flex-direction: row; align-items: stretch; min-height: 100dvh; }
+  #scr-login .lg-panel { display: flex; flex-shrink: 0; min-height: 100dvh; }
+  #scr-login .login-hero, #scr-login .login-feats, #scr-login > .app-footer { display: none; }
+  #scr-loading .ld-status { margin-bottom: 76px; }   /* tinggi sama dengan 3 poin login → logo tidak bergeser */
+  .lg-pts { list-style: none; margin: 44px 0 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+  .lg-pts li { display: flex; align-items: center; gap: 12px; font-size: 14px; color: #E2E8F0; }
+  .lg-pts span { width: 26px; height: 26px; border-radius: 8px; background: rgba(242, 183, 5, 0.18); color: #F2B705; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; flex-shrink: 0; }
+  #scr-login .login-box { flex: 1; margin: 0; padding: 40px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; animation: lg-muncul 0.35s ease-out both; }
+  #scr-login .login-card, #scr-login .login-box .state-card { width: 440px; max-width: 100%; box-sizing: border-box; padding: 40px 40px 34px; border-radius: 22px; box-shadow: 0 20px 50px rgba(15, 23, 42, 0.10); gap: 14px; }
+  #scr-login .login-card .card-title { font-size: 26px; font-weight: 800; }
+  #scr-login .login-card .muted.small { font-size: 14px; line-height: 1.55; }
+  #scr-login .login-card .g-btn { margin-top: 16px; }
+  #scr-login .error-text, #scr-login .install-card { width: 440px; max-width: 100%; box-sizing: border-box; }
+}
+@keyframes lg-muncul { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { #scr-login .login-box { animation: none; } }
