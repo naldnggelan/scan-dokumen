@@ -1181,11 +1181,7 @@
   /** Kartu "Tersimpan di Google Drive Anda" (dipakai simpan & gabung). */
   function showSaved(done, halaman, folderNama) {
     S.justSaved = done;
-    openSheet('Tersimpan di Google Drive Anda ✓',
-      '<div class="saved-card"><span class="doc-bar" aria-hidden="true"></span><div class="grow"><b>' + esc(done.nama) + '</b><div class="muted small">' +
-      halaman + ' halaman · ' + fmtSize(done.blob.size / 1024) + ' · Drive Saya › Scan Dokumen › ' + esc(folderNama) + '</div></div></div>' +
-      '<button class="btn btn-primary btn-block" data-act="saved-open-drive">Buka di Google Drive</button>' +
-      '<div class="row gap10"><button class="btn btn-ghost grow" data-act="saved-share">Bagikan</button><button class="btn btn-ghost grow" data-act="sheet-close">Selesai</button></div>');
+    toast('Tersimpan ✓');   // v3.6b: kartu "Tersimpan di Google Drive Anda" tidak ditampilkan lagi
   }
 
   // ============================================================
