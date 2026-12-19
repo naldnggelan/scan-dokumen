@@ -1796,7 +1796,7 @@
     if (!file) return;
     if (file.size > 60 * 1024 * 1024) { toast('PDF terlalu besar (maks 60 MB).', true); return; }
     busy('Membuka PDF…', 0);
-    let pdf = null;
+    let pdf = null, simpanPdf = false;   // v3.9i
     try {
       if (!window.pdfjsLib) await loadScript(PDFJS_URL);
       window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
@@ -1805,6 +1805,7 @@
       const n = pdf.numPages;
       if (n > 60) throw new Error('PDF berisi ' + n + ' halaman (maks 60).');
       const LAPTOP = isLaptop(); let dariApl = false;   // v3.9: lapisan teks untuk Edit teks (laptop saja)
+      rapikanPdfHidup();   // v3.9i
       let lapisPdf = null;   // v3.9d: baris teks yang disimpan aplikasi di dalam PDF
       if (LAPTOP) { try { const md = await pdf.getMetadata(); dariApl = /jsPDF/i.test((md && md.info && md.info.Producer) || ''); lapisPdf = bacaLapisDariPdf(md && md.info && md.info.Keywords); } catch (e) { /* abaikan */ } }
       for (let i = 1; i <= n; i++) {
@@ -1823,7 +1824,7 @@
           ktp: false, side: '', filterId: 'asli', brightness: 0, w: c.width, h: c.height,
           thumbUrl: downscale(c, 320).toDataURL('image/jpeg', 0.75), origin: 'pdf'
         });
-        if (lapis && lapis.length) S.pages[S.pages.length - 1].lapisTeks = lapis;
+        if (lapis && lapis.length) { const pp = S.pages[S.pages.length - 1]; pp.lapisTeks = lapis; pp.pdfHal = { pdf: pdf, n: i }; simpanPdf = true; }   // v3.9i: sumber tajam untuk Edit Teks
         if (pg.cleanup) pg.cleanup();
       }
       S.lastPdf = null;
@@ -1833,7 +1834,16 @@
     } catch (e) {
       idle(); toast('Gagal membuka PDF: ' + (e && e.message || e), true);
     } finally {
-      if (pdf && pdf.destroy) pdf.destroy();
+      if (pdf && pdf.destroy && !simpanPdf) pdf.destroy();
+      if (simpanPdf && PDF_HIDUP.indexOf(pdf) === -1) PDF_HIDUP.push(pdf);
+    }
+  }
+  // v3.9i · dokumen PDF asli yang disimpan sementara untuk Edit Teks; dilepas bila halamannya sudah tidak ada
+  const PDF_HIDUP = [];
+  function rapikanPdfHidup() {
+    for (let k = PDF_HIDUP.length - 1; k >= 0; k--) {
+      const d = PDF_HIDUP[k];
+      if (!S.pages.some(p => p.pdfHal && p.pdfHal.pdf === d)) { try { d.destroy(); } catch (e) { /* abaikan */ } PDF_HIDUP.splice(k, 1); }
     }
   }
   function renderMerge() {
@@ -2344,7 +2354,7 @@
         if (t.type === 'cover') { const X0 = t.x * W0, Y0 = t.y * H0, w0 = t.w * W0, h0 = t.h * H0; t.x = (H0 - (Y0 + h0)) / W1; t.y = X0 / H1; t.w = h0 / W1; t.h = w0 / H1; }
         else { const px = t.x * W0, py = t.y * H0, f = t.fs * W0; t.x = Math.max(0, Math.min(0.95, (H0 - py - f) / W1)); t.y = Math.max(0, Math.min(0.97, px / H1)); t.fs = f / W1; }
       });
-      delete p.lapisTeks; (p.teks || []).forEach(t => { delete t.bl; delete t.src; });   // v3.9
+      delete p.lapisTeks; delete p.pdfHal; (p.teks || []).forEach(t => { delete t.bl; delete t.src; });   // v3.9
       Object.assign(p, { id: uid(), fullBlob: blob, srcBlob: blob, quad: [{ x: 0, y: 0 }, { x: W1, y: 0 }, { x: W1, y: H1 }, { x: 0, y: H1 }], filterId: 'asli', brightness: 0, w: W1, h: H1, thumbUrl: downscale(r, 320).toDataURL('image/jpeg', 0.75) });
       S.lastPdf = null;
     } catch (e) { toast('Halaman tidak bisa diputar.', true); }
@@ -2852,9 +2862,25 @@
     $('#tx-title').textContent = 'Edit Teks · Halaman ' + (i + 1) + ' dari ' + S.pages.length;
     $('#tx-undo').disabled = true; $('#tx-edit').classList.add('hidden'); $('#tx-stage').scrollTop = 0;
     show('text');
-    requestAnimationFrame(txLayout);
+    requestAnimationFrame(() => { txLayout(); txGambarTajam(i); });
     TX.sample = null;
     try { TX.sample = downscale(await blobToCanvas(p.fullBlob), 1600); } catch (e) { /* tutupan memakai putih */ }
+  }
+  /** v3.9i: tampilkan halaman langsung dari PDF asli (huruf vektor) seukuran layar — tidak buram. */
+  async function txGambarTajam(i) {
+    const p = S.pages[i]; if (!p || !p.pdfHal || TX.i !== i) return;
+    try {
+      rapikanPdfHidup();
+      const page = await p.pdfHal.pdf.getPage(p.pdfHal.n), base = page.getViewport({ scale: 1 });
+      const dpr = Math.max(1, window.devicePixelRatio || 1), px = Math.min(Math.max(TX.pageW, 600) * dpr * 2, 4200, Math.sqrt(20e6 * base.width / base.height));
+      const vp = page.getViewport({ scale: px / base.width }), c = newCanvas(Math.round(vp.width), Math.round(vp.height));
+      const x = c.getContext('2d'); x.fillStyle = '#FFFFFF'; x.fillRect(0, 0, c.width, c.height);
+      await page.render({ canvasContext: x, viewport: vp }).promise;
+      const blob = await canvasToBlob(c, 'image/jpeg', 0.95); c.width = c.height = 0;
+      if (!blob || TX.i !== i || S.screen !== 'text') return;
+      if (TX.url) URL.revokeObjectURL(TX.url);
+      TX.url = URL.createObjectURL(blob); $('#tx-img').src = TX.url;
+    } catch (e) { /* tetap memakai gambar hasil impor */ }
   }
   function txTutup() { txPopTutup(); TX.ttd = []; TX.sigAktif = -1; TX.edit = -1; TX.st = null; $('#tx-edit').classList.add('hidden'); if (TX.url) { URL.revokeObjectURL(TX.url); TX.url = ''; } $('#tx-img').removeAttribute('src'); TX.sample = null; }
   // v3.9f · TANDA TANGAN di layar Edit Teks — memakai daftar tanda tangan yang sama dengan fitur Tanda tangan
