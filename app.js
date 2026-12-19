@@ -2534,7 +2534,7 @@
     const box = $('#dsk-table'); if (!box) return;
     $('#dsk-name').textContent = $('#me-nama').textContent;
     const head = '<div class="dsk-row kepala"><div>NAMA DOKUMEN</div><div>FOLDER</div><div>HALAMAN</div><div>UKURAN</div><div>TANGGAL</div><div>LOKASI</div><div>AKSI</div></div>';
-    if (!list.length) { box.innerHTML = head + '<div class="dsk-empty">' + (S.docs.length ? 'Tidak ada dokumen yang cocok.' : 'Belum ada dokumen. Klik <b>Scan Baru</b> untuk mulai.') + '</div>'; return; }
+    if (!list.length) { box.innerHTML = head + '<div class="dsk-empty">' + (S.docs.length ? 'Tidak ada dokumen yang cocok.' : 'Belum ada dokumen. Mulai dari menu <b>KTP</b>, <b>Galeri</b>, atau <b>Impor PDF</b> di samping.') + '</div>'; return; }
     const tb = (a, t) => '<button data-act="' + a + '" title="' + t + '" aria-label="' + t + '">' + DSK_IC[a === 'dsk-view' ? 'eye' : a === 'dsk-edit' ? 'edit' : a === 'dsk-down' ? 'down' : 'more'] + '</button>';
     box.innerHTML = head + list.map(d =>
       '<div class="dsk-row' + (d.id === DSK.sel ? ' on' : '') + '" data-act="dsk-pick" data-id="' + esc(d.id) + '">' +
