@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=39">
+<link rel="stylesheet" href="style.css?v=39b">
 </head>
 <body>
 
@@ -23,6 +23,18 @@
 <section id="scr-loading" class="screen center-screen active">
   <div class="logo-box"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="#0B3B6F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 9h8M8 12h8M8 15h5"/></svg></div>
   <div class="spinner" aria-label="Memuat"></div>
+  <!-- v3.9b: tampilan loading khusus laptop (HP tetap memakai logo + putaran di atas) -->
+  <div class="ld-dsk" aria-hidden="true">
+    <div class="ld-panel">
+      <div class="ld-ring"></div>
+      <div class="ld-logo"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#0B3B6F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 9h8M8 12h8M8 15h5"/></svg></div>
+      <div class="ld-name">Scan Dokumen</div>
+      <div class="ld-desc">Pindai, rapikan, dan simpan dokumen dinas<br>langsung ke Google Drive.</div>
+      <div class="ld-status"><span class="ld-spin"></span>Memuat aplikasi…</div>
+      <div class="ld-foot">© Scan Dokumen • Created Apps by.nnggelan •</div>
+    </div>
+    <div class="ld-isi"><div class="ld-sk"><i class="t"></i><i></i><i></i><i></i><i></i><i class="s"></i></div></div>
+  </div>
 </section>
 
 <!-- ================= LOGIN ================= -->
