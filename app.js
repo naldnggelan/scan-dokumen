@@ -1857,6 +1857,7 @@
     if (file.size > 60 * 1024 * 1024) { toast('PDF terlalu besar (maks 60 MB).', true); return; }
     busy('Membuka PDF…', 0);
     let pdf = null, simpanPdf = false;   // v3.9i
+    const awal = S.pages.length;       // v3.9k: dokumen baru → pakai nama asli file
     try {
       if (!window.pdfjsLib) await loadScript(PDFJS_URL);
       window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
@@ -1891,6 +1892,7 @@
       S.lastPdf = null;
       idle();
       toast(file.name + ' diimpor: ' + n + ' halaman');
+      if (!S.editDoc && awal === 0) { const nm = String(file.name || '').replace(/\.pdf$/i, '').trim(); if (nm) $('#file-name').value = nm; }   // v3.9k
       openSave();
     } catch (e) {
       idle(); toast('Gagal membuka PDF: ' + (e && e.message || e), true);
