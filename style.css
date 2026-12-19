@@ -576,6 +576,6 @@ html, body { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; text-siz
   #scr-save .save-body:has(> #edit-banner:not(.hidden)) > .section-head { grid-row: 2; }
   #scr-save .save-body:has(> #edit-banner:not(.hidden)) > #pages-grid { grid-row: 3 / span 30; }
   .sheet { max-width: 520px; bottom: auto; top: 50%; transform: translate(-50%, -50%); border-radius: 20px; }
-  /* v3.7b/c: di laptop tombol Scan Baru, menu Scan & menu KTP disembunyikan */
-  #scr-home .dsk-scan, #scr-home .menu-grid .menu-item[data-act="scan-new"], #scr-home .menu-grid .menu-item[data-act="scan-ktp"] { display: none; }
+  /* v3.7b–d: di laptop tombol Scan Baru, menu Scan, KTP & Scan TTD disembunyikan */
+  #scr-home .dsk-scan, #scr-home .menu-grid .menu-item[data-act="scan-new"], #scr-home .menu-grid .menu-item[data-act="scan-ktp"], #scr-home .menu-grid .menu-item[data-act="sigscan-home"] { display: none; }
 }
