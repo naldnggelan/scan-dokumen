@@ -563,6 +563,8 @@ html, body { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; text-siz
   .dsk-pv-empty { color: #94A3B8; font-size: 13px; text-align: center; padding: 0 20px; line-height: 1.5; }
   .dsk-pv-name { font-size: 14px; word-break: break-word; }
   .dsk-pv-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }
+  .dsk-pv-btns .dsk-pv-del { grid-column: 1 / -1; background: #FFF5F5; color: var(--danger); border: 1px solid #FECACA; }   /* v3.9e */
+  .dsk-pv-btns .dsk-pv-del:hover { background: #FEE2E2; }
   .dsk-pv-btns .btn { height: 40px; font-size: 13px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 8px; }
   #scr-home .app-footer { grid-column: 1 / -1; grid-row: 4; padding-top: 8px; }
   /* layar lain: lebih lebar */

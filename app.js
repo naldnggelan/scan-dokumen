@@ -2549,6 +2549,11 @@
   };
   function renderDesktop(list) {
     const box = $('#dsk-table'); if (!box) return;
+    if (DSK.sel && !S.docs.some(x => x.id === DSK.sel)) {   // v3.9e: dokumen terpilih sudah dihapus → kosongkan panel pratinjau
+      DSK.sel = null; DSK.seq++;
+      $('#dsk-pv-name').textContent = ''; $('#dsk-pv-info').textContent = ''; $('#dsk-pv-btns').classList.add('hidden');
+      $('#dsk-pv-box').innerHTML = '<span class="dsk-pv-empty">Klik dokumen di tabel untuk melihat pratinjau</span>';
+    }
     $('#dsk-name').textContent = $('#me-nama').textContent;
     const head = '<div class="dsk-row kepala"><div>NAMA DOKUMEN</div><div>FOLDER</div><div>HALAMAN</div><div>UKURAN</div><div>TANGGAL</div><div>LOKASI</div><div>AKSI</div></div>';
     if (!list.length) { box.innerHTML = head + '<div class="dsk-empty">' + (S.docs.length ? 'Tidak ada dokumen yang cocok.' : 'Belum ada dokumen. Mulai dari menu <b>Galeri</b> atau <b>Impor PDF</b> di samping.') + '</div>'; return; }
@@ -2596,7 +2601,8 @@
     'dsk-pv-edit': () => { if (S.menuDoc) ACT['doc-edit'](); },
     'dsk-pv-big': () => { if (S.menuDoc) ACT['doc-preview'](); },
     'dsk-pv-down': () => { if (S.menuDoc) ACT['doc-open'](); },
-    'dsk-pv-share': () => { if (S.menuDoc) ACT['doc-share'](); }
+    'dsk-pv-share': () => { if (S.menuDoc) ACT['doc-share'](); },
+    'dsk-pv-del': () => { if (S.menuDoc && DSK.sel === S.menuDoc.id) ACT['doc-delete'](); }   // v3.9e: hapus dari panel pratinjau
   });
 
   // ============================================================
