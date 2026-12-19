@@ -341,6 +341,7 @@
     const q = S.docQuery.trim().toLowerCase();
     renderFolderChips();
     const list = S.docs.filter(d => (!q || d.nama.toLowerCase().indexOf(q) !== -1) && (S.folderFilter === 'Semua' || folderOf(d) === S.folderFilter));
+    if (!list.length) renderDesktop(list);   // v3.7
     if (!list.length) {
       $('#doc-list').innerHTML = '<div class="empty">' + (S.docs.length ? (S.folderFilter !== 'Semua' && !q ? 'Folder ' + esc(S.folderFilter) + ' masih kosong.' : 'Tidak ada dokumen yang cocok.') : 'Belum ada dokumen.<br>Ketuk <b>Scan</b> untuk mulai.') + '</div>';
       return;
@@ -353,6 +354,7 @@
         (d.lokasi === 'drive' ? '<span class="doc-tag drive">' + icCloud(11) + 'Drive saya</span>' : '<span class="doc-tag arsip">Arsip aplikasi</span>') +
       '</button>'
     ).join('');
+    renderDesktop(list);   // v3.7: tabel tampilan laptop
   }
 
   async function fetchDocBlob(id) {
@@ -2517,6 +2519,68 @@
     S.pdfDiam = true;
     buildPdf().catch(() => { PRE.gagal = k; });
   }, 700);
+
+  // ============================================================
+  // v3.7 · TAMPILAN LAPTOP — tabel riwayat + panel pratinjau (hanya tampak di layar ≥ 1024 px)
+  // ============================================================
+  const DSK = { sel: '', seq: 0 };
+  const DSK_IC = {
+    eye: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+    edit: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
+    down: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>',
+    more: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>'
+  };
+  function renderDesktop(list) {
+    const box = $('#dsk-table'); if (!box) return;
+    $('#dsk-name').textContent = $('#me-nama').textContent;
+    const head = '<div class="dsk-row kepala"><div>NAMA DOKUMEN</div><div>FOLDER</div><div>HALAMAN</div><div>UKURAN</div><div>TANGGAL</div><div>LOKASI</div><div>AKSI</div></div>';
+    if (!list.length) { box.innerHTML = head + '<div class="dsk-empty">' + (S.docs.length ? 'Tidak ada dokumen yang cocok.' : 'Belum ada dokumen. Klik <b>Scan Baru</b> untuk mulai.') + '</div>'; return; }
+    const tb = (a, t) => '<button data-act="' + a + '" title="' + t + '" aria-label="' + t + '">' + DSK_IC[a === 'dsk-view' ? 'eye' : a === 'dsk-edit' ? 'edit' : a === 'dsk-down' ? 'down' : 'more'] + '</button>';
+    box.innerHTML = head + list.map(d =>
+      '<div class="dsk-row' + (d.id === DSK.sel ? ' on' : '') + '" data-act="dsk-pick" data-id="' + esc(d.id) + '">' +
+        '<div class="nm" title="' + esc(d.nama) + '">' + esc(d.nama.replace(/\.pdf$/i, '')) + '</div>' +
+        '<div><span class="ftag">' + esc(folderOf(d)) + '</span></div>' +
+        '<div class="mut">' + d.halaman + ' hlm</div><div class="mut">' + fmtSize(d.ukuranKb) + '</div><div class="mut">' + esc(fmtDate(d.dibuat)) + '</div>' +
+        '<div>' + (d.lokasi === 'drive' ? '<span class="doc-tag drive">' + icCloud(11) + 'Drive saya</span>' : '<span class="doc-tag arsip">Arsip aplikasi</span>') + '</div>' +
+        '<div class="aksi">' + tb('dsk-view', 'Pratinjau') + tb('dsk-edit', 'Edit') + tb('dsk-down', 'Unduh') + tb('dsk-more', 'Lainnya') + '</div>' +
+      '</div>').join('');
+  }
+  async function dskTampil(d) {
+    const seq = ++DSK.seq;
+    DSK.sel = d.id; S.menuDoc = d;
+    $$('#dsk-table .dsk-row[data-id]').forEach(r => r.classList.toggle('on', r.dataset.id === d.id));
+    $('#dsk-pv-name').textContent = d.nama;
+    $('#dsk-pv-info').textContent = d.halaman + ' halaman · ' + fmtSize(d.ukuranKb) + ' · ' + folderOf(d) + ' · ' + (d.lokasi === 'drive' ? 'Google Drive Anda' : 'Arsip aplikasi');
+    $('#dsk-pv-btns').classList.remove('hidden');
+    const box = $('#dsk-pv-box'); box.innerHTML = '<span class="pv-spin"></span>';
+    const f = await fetchDocBlob(d.id);                  // dipanggil langsung dari klik (izin Drive bila perlu)
+    if (seq !== DSK.seq) return;
+    if (!f) { box.innerHTML = '<span class="dsk-pv-empty">Pratinjau tidak bisa dimuat.</span>'; return; }
+    try {
+      if (!window.pdfjsLib) await loadScript(PDFJS_URL);
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
+      const pdf = await window.pdfjsLib.getDocument({ data: new Uint8Array(await f.blob.arrayBuffer()) }).promise;
+      const page = await pdf.getPage(1), v1 = page.getViewport({ scale: 1 });
+      const vp = page.getViewport({ scale: Math.min(2, 520 / Math.max(v1.width, v1.height)) });
+      const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+      await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+      pdf.destroy();
+      if (seq !== DSK.seq) return;
+      box.innerHTML = ''; box.appendChild(c);
+    } catch (e) { if (seq === DSK.seq) box.innerHTML = '<span class="dsk-pv-empty">Pratinjau tidak bisa dimuat.</span>'; }
+  }
+  function dskDoc(el) { const r = el.closest('[data-id]'); return r ? S.docs.find(x => x.id === r.dataset.id) : null; }
+  Object.assign(ACT, {
+    'dsk-pick': el => { const d = dskDoc(el); if (d) dskTampil(d); },
+    'dsk-view': el => { const d = dskDoc(el); if (d) { S.menuDoc = d; ACT['doc-preview'](); } },
+    'dsk-edit': el => { const d = dskDoc(el); if (d) { S.menuDoc = d; ACT['doc-edit'](); } },
+    'dsk-down': el => { const d = dskDoc(el); if (d) { S.menuDoc = d; ACT['doc-open'](); } },
+    'dsk-more': el => { const r = el.closest('[data-id]'); if (r) ACT['doc-menu'](r); },
+    'dsk-pv-edit': () => { if (S.menuDoc) ACT['doc-edit'](); },
+    'dsk-pv-big': () => { if (S.menuDoc) ACT['doc-preview'](); },
+    'dsk-pv-down': () => { if (S.menuDoc) ACT['doc-open'](); },
+    'dsk-pv-share': () => { if (S.menuDoc) ACT['doc-share'](); }
+  });
 
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-act]');

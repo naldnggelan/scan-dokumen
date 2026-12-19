@@ -500,3 +500,80 @@ html, body { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; text-siz
 .pv-bar > button:not(.btn) { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; background: none; border: 0; color: #E2E8F0; font: inherit; font-size: 11px; font-weight: 600; padding: 4px 0; cursor: pointer; }
 .pv-bar-save { gap: 10px; padding-left: 16px; padding-right: 16px; }
 .pv-bar-save .btn-ghost { background: transparent; color: #E2E8F0; border-color: #475569; }
+
+/* ============================================================
+   v3.7 · TAMPILAN LAPTOP (≥ 1024 px) — menu samping + tabel + pratinjau. HP tidak berubah.
+   ============================================================ */
+.dsk-side, .dsk-top, .dsk-table, .dsk-preview { display: none; }
+@media (min-width: 1024px) {
+  #scr-home.screen { max-width: none; margin: 0; padding: 24px 28px 12px 278px; box-sizing: border-box; }
+  #scr-home.screen.active { display: grid; grid-template-columns: minmax(0, 1fr) 300px; grid-template-rows: auto auto 1fr auto; gap: 18px; min-height: 100dvh; }
+  /* menu samping */
+  #scr-home .dsk-side { display: flex; flex-direction: column; position: fixed; left: 0; top: 0; bottom: 0; width: 250px; background: var(--navy); padding: 22px 16px; box-sizing: border-box; z-index: 5; }
+  .dsk-brand { display: flex; align-items: center; gap: 10px; padding: 0 6px 22px; color: #FFFFFF; }
+  .dsk-brand b { display: block; font-size: 16px; }
+  .dsk-brand small { display: block; font-size: 11px; color: #9FB3CC; }
+  .dsk-logo { width: 38px; height: 38px; border-radius: 11px; background: var(--gold); color: var(--navy); display: flex; align-items: center; justify-content: center; }
+  .dsk-nav-on { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 12px; font-size: 14px; font-weight: 700; background: rgba(242, 183, 5, 0.16); color: var(--gold); }
+  #scr-home .menu-grid { position: fixed; left: 0; top: 136px; width: 250px; padding: 0 16px; box-sizing: border-box; flex-direction: column; gap: 2px; margin: 0; z-index: 6; }
+  #scr-home .menu-grid .menu-item { flex: none; width: 100%; flex-direction: row; justify-content: flex-start; gap: 12px; padding: 10px 14px; border-radius: 12px; font-size: 14px; font-weight: 500; color: #DCE6F2; cursor: pointer; }
+  #scr-home .menu-grid .menu-item:hover { background: rgba(255, 255, 255, 0.08); }
+  #scr-home .menu-grid .menu-item .mi { width: 20px; height: 20px; border-radius: 0; background: transparent; color: inherit; box-shadow: none; }
+  #scr-home .menu-grid .menu-item .mi svg { width: 19px; height: 19px; }
+  #scr-home .menu-grid .menu-item .badge { top: -2px; right: auto; left: 150px; }
+  #scr-home .menu-grid .menu-item.hidden { display: none; }
+  /* akun di bawah menu samping */
+  #scr-home .home-hero { position: fixed; left: 0; bottom: 0; width: 250px; padding: 14px 18px; box-sizing: border-box; border-radius: 0; background: transparent; border-top: 1px solid rgba(255, 255, 255, 0.12); z-index: 6; }
+  #scr-home .home-head { padding: 0; }
+  #scr-home .home-hero .me-name { font-size: 14px; }
+  #scr-home .home-hero .avatar-wrap, #scr-home .home-hero .avatar-initial { width: 36px; height: 36px; }
+  #scr-home .hero-btn { width: 36px; height: 36px; background: rgba(255, 255, 255, 0.1); }
+  /* bagian atas */
+  #scr-home .dsk-top { display: flex; align-items: center; gap: 16px; grid-column: 1 / -1; grid-row: 1; }
+  .dsk-hi { font-size: 13px; color: var(--muted); }
+  .dsk-name { font-size: 22px; font-weight: 800; color: var(--text); }
+  .dsk-scan { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 18px; }
+  #scr-home .stats-card { grid-column: 1 / -1; grid-row: 2; margin: 0; padding: 0; background: transparent; box-shadow: none; gap: 14px; text-align: left; }
+  #scr-home .stats-card > div { background: var(--bg2); border-radius: 16px; padding: 16px 18px; border: 0; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05); display: flex; flex-direction: column-reverse; gap: 4px; }
+  #scr-home .stats-card b { font-size: 26px; }
+  #scr-home .stats-card span { font-size: 12px; font-weight: 600; }
+  /* panel riwayat */
+  #scr-home .home-body { grid-column: 1; grid-row: 3; background: var(--bg2); border-radius: 18px; padding: 16px 18px; min-width: 0; align-self: start; }
+  #scr-home .list-head { margin: 0 0 10px; }
+  #scr-home .list-head h2 { font-size: 16px; margin-right: auto; }
+  #scr-home .folder-link { margin-right: 8px; }
+  #scr-home .search-wrap input { height: 42px; background: var(--bg); }
+  #scr-home #doc-list, #scr-home .drive-banner, #scr-home .install-card { display: none !important; }
+  #scr-home .dsk-table { display: block; margin: 12px -18px -16px; }
+  .dsk-row { display: grid; grid-template-columns: minmax(0, 1fr) 90px 64px 72px 132px 112px 120px; align-items: center; gap: 6px; padding: 11px 18px; border-top: 1px solid var(--bg); font-size: 13px; cursor: pointer; color: var(--text); }
+  .dsk-row:hover { background: #F8FAFC; }
+  .dsk-row.on { background: #F2F6FB; box-shadow: inset 3px 0 0 var(--navy); }
+  .dsk-row.kepala { cursor: default; font-size: 11px; font-weight: 700; color: var(--muted); letter-spacing: 0.04em; background: #F8FAFC; border-top: 0; }
+  .dsk-row .nm { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dsk-row .mut { color: var(--text2); }
+  .dsk-row .aksi { display: flex; gap: 2px; }
+  .dsk-row .aksi button { width: 28px; height: 28px; border: 0; border-radius: 8px; background: transparent; color: var(--navy); display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .dsk-row .aksi button:hover { background: #E0E7F1; }
+  .dsk-empty { padding: 30px 18px; text-align: center; color: var(--muted); border-top: 1px solid var(--bg); }
+  /* panel pratinjau */
+  #scr-home .dsk-preview { display: flex; flex-direction: column; gap: 10px; grid-column: 2; grid-row: 3; background: var(--bg2); border-radius: 18px; padding: 18px; align-self: start; position: sticky; top: 24px; }
+  .dsk-label { font-size: 12px; font-weight: 700; color: var(--muted); letter-spacing: 0.04em; }
+  .dsk-pv-box { background: #1E293B; border-radius: 12px; min-height: 300px; display: flex; align-items: center; justify-content: center; padding: 14px; box-sizing: border-box; }
+  .dsk-pv-box canvas { max-width: 100%; max-height: 360px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4); background: #FFFFFF; }
+  .dsk-pv-empty { color: #94A3B8; font-size: 13px; text-align: center; padding: 0 20px; line-height: 1.5; }
+  .dsk-pv-name { font-size: 14px; word-break: break-word; }
+  .dsk-pv-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }
+  .dsk-pv-btns .btn { height: 40px; font-size: 13px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 8px; }
+  #scr-home .app-footer { grid-column: 1 / -1; grid-row: 4; padding-top: 8px; }
+  /* layar lain: lebih lebar */
+  #scr-save.screen, #scr-merge.screen { max-width: 980px; }
+  #scr-preview.screen { max-width: 820px; }
+  #scr-save .save-body { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); column-gap: 28px; align-items: start; grid-auto-flow: row dense; }
+  #scr-save .save-body > * { grid-column: 2; }
+  #scr-save .save-body > .section-head { grid-column: 1; grid-row: 1; }
+  #scr-save .save-body > #pages-grid { grid-column: 1; grid-row: 2 / span 30; align-self: start; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  #scr-save .save-body > #edit-banner { grid-column: 1 / -1; grid-row: 1; }
+  #scr-save .save-body:has(> #edit-banner:not(.hidden)) > .section-head { grid-row: 2; }
+  #scr-save .save-body:has(> #edit-banner:not(.hidden)) > #pages-grid { grid-row: 3 / span 30; }
+  .sheet { max-width: 520px; bottom: auto; top: 50%; transform: translate(-50%, -50%); border-radius: 20px; }
+}
