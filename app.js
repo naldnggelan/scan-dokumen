@@ -1529,7 +1529,7 @@
       openSheet('Halaman ' + (i + 1), '<div class="sheet-list">' +
         sheetItem('page-left', 'Pindah ke kiri', IC.left, { disabled: i === 0 }) +
         sheetItem('page-right', 'Pindah ke kanan', IC.right, { disabled: i === S.pages.length - 1 }) +
-        sheetItem('page-text', 'Edit teks', IC_T) +
+        (isLaptop() && S.pages[i].origin === 'pdf' ? sheetItem('page-text', S.pages[i].lapisTeks && S.pages[i].lapisTeks.length ? 'Edit teks' : 'Edit teks (PDF ini tidak berisi teks)', IC_T, { disabled: !(S.pages[i].lapisTeks && S.pages[i].lapisTeks.length) }) : '') +
         sheetItem('page-edit', 'Edit tepi & filter', IC.crop) +
         sheetItem('page-rotate', 'Putar 90°', IC_ROT) +
         sheetItem('page-del', 'Hapus halaman', IC.trash, { danger: true }) + '</div>');
@@ -1798,6 +1798,8 @@
       catch (e) { throw new Error(e && e.name === 'PasswordException' ? 'PDF ini dikunci sandi.' : 'File bukan PDF yang bisa dibaca.'); }
       const n = pdf.numPages;
       if (n > 60) throw new Error('PDF berisi ' + n + ' halaman (maks 60).');
+      const LAPTOP = isLaptop(); let dariApl = false;   // v3.9: lapisan teks untuk Edit teks (laptop saja)
+      if (LAPTOP) { try { const md = await pdf.getMetadata(); dariApl = /jsPDF/i.test((md && md.info && md.info.Producer) || ''); } catch (e) { /* abaikan */ } }
       for (let i = 1; i <= n; i++) {
         busy('Mengimpor halaman ' + i + ' dari ' + n + '…', Math.round((i - 1) / n * 100));
         await nextFrame();
@@ -1806,12 +1808,15 @@
         const c = newCanvas(vp.width, vp.height), x = c.getContext('2d');
         x.fillStyle = '#FFFFFF'; x.fillRect(0, 0, c.width, c.height);
         await pg.render({ canvasContext: x, viewport: vp }).promise;
+        let lapis = null;
+        if (LAPTOP) { try { lapis = await bacaLapisTeks(pg, v1, dariApl); } catch (e) { lapis = null; } }
         const blob = await canvasToBlob(c, 'image/jpeg', 0.9);
         S.pages.push({
           id: uid(), fullBlob: blob, srcBlob: blob, quad: [{ x: 0, y: 0 }, { x: c.width, y: 0 }, { x: c.width, y: c.height }, { x: 0, y: c.height }],
           ktp: false, side: '', filterId: 'asli', brightness: 0, w: c.width, h: c.height,
           thumbUrl: downscale(c, 320).toDataURL('image/jpeg', 0.75), origin: 'pdf'
         });
+        if (lapis && lapis.length) S.pages[S.pages.length - 1].lapisTeks = lapis;
         if (pg.cleanup) pg.cleanup();
       }
       S.lastPdf = null;
@@ -2330,6 +2335,7 @@
         if (t.type === 'cover') { const X0 = t.x * W0, Y0 = t.y * H0, w0 = t.w * W0, h0 = t.h * H0; t.x = (H0 - (Y0 + h0)) / W1; t.y = X0 / H1; t.w = h0 / W1; t.h = w0 / H1; }
         else { const px = t.x * W0, py = t.y * H0, f = t.fs * W0; t.x = Math.max(0, Math.min(0.95, (H0 - py - f) / W1)); t.y = Math.max(0, Math.min(0.97, px / H1)); t.fs = f / W1; }
       });
+      delete p.lapisTeks; (p.teks || []).forEach(t => { delete t.bl; delete t.src; });   // v3.9
       Object.assign(p, { id: uid(), fullBlob: blob, srcBlob: blob, quad: [{ x: 0, y: 0 }, { x: W1, y: 0 }, { x: W1, y: H1 }, { x: 0, y: H1 }], filterId: 'asli', brightness: 0, w: W1, h: H1, thumbUrl: downscale(r, 320).toDataURL('image/jpeg', 0.75) });
       S.lastPdf = null;
     } catch (e) { toast('Halaman tidak bisa diputar.', true); }
@@ -2590,14 +2596,20 @@
   });
 
   // ============================================================
-  // v3.8 · EDIT TEKS — lapisan teks & tutupan di atas gambar halaman (gambar asli tidak diubah)
-  // page.teks = [{ id, type:'text', x, y, fs, text, bold, color } | { id, type:'cover', x, y, w, h, bg }]
-  // x, y, w, h = pecahan lebar/tinggi halaman; fs = ukuran huruf sebagai pecahan lebar halaman
+  // v3.8 / v3.9 · EDIT TEKS gaya Nitro — klik baris tulisan PDF asli → ketik ulang di tempat (khusus laptop)
+  // page.teks = [{ id, type:'text', x, y, fs, text, bold, color, [src, bl, font, sx] } | { id, type:'cover', x, y, w, h, bg, [src] }]
+  // page.lapisTeks = [{ x, y, w, h, bl, fs, text, bold, serif, sx }] — baris teks asli PDF, dibaca saat impor (laptop saja)
+  // x, y, w, h, bl = pecahan lebar/tinggi halaman; fs = ukuran huruf sebagai pecahan lebar halaman
   // ============================================================
   const IC_T = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7V5h16v2M9 19h6M12 5v14"/></svg>';
-  const TX = { i: -1, items: [], sel: '', tool: 'tambah', undo: [], url: '', sample: null, drag: null, pageW: 0, pageH: 0 };
+  const TX = { i: -1, items: [], undo: [], url: '', sample: null, pageW: 0, pageH: 0, edit: -1, st: null, bg: {} };
   const TX_PT = 595;                                   // lebar A4 dalam pt → angka ukuran huruf yang ramah
+  const TX_BASE = 0.8465;                              // garis dasar dari atas kotak (line-height 1, Arial/Times)
+  const isLaptop = () => window.matchMedia('(min-width: 1024px)').matches;
   function hexRgb(h) { h = String(h || '#000000').replace('#', ''); return [parseInt(h.substr(0, 2), 16) || 0, parseInt(h.substr(2, 2), 16) || 0, parseInt(h.substr(4, 2), 16) || 0]; }
+  function txFont(serif, bold, px) { return (bold ? '700 ' : '400 ') + px + 'px ' + (serif ? '"Times New Roman", Times, serif' : 'Arial, Helvetica, sans-serif'); }
+  let _txUkur = null;
+  function txLebar(text, serif, bold) { if (!_txUkur) _txUkur = document.createElement('canvas').getContext('2d'); _txUkur.font = txFont(serif, bold, 100); return _txUkur.measureText(String(text)).width / 100; }
   /** Dipanggil saat menyusun PDF: tutupan dulu, lalu teks (sebelum tanda tangan). */
   function drawTeks(doc, p, X, Y, W, H) {
     const list = p.teks || []; if (!list.length) return;
@@ -2605,41 +2617,103 @@
     list.forEach(t => {
       if (t.type !== 'text' || !String(t.text || '').trim()) return;
       const c = hexRgb(t.color);
-      doc.setTextColor(c[0], c[1], c[2]); doc.setFont('helvetica', t.bold ? 'bold' : 'normal'); doc.setFontSize(Math.max(2, t.fs * W / 0.3528));
-      try { doc.text(String(t.text), X + t.x * W, Y + t.y * H, { baseline: 'top' }); } catch (e) { /* karakter tidak didukung */ }
+      doc.setTextColor(c[0], c[1], c[2]); doc.setFont(t.font === 'times' ? 'times' : 'helvetica', t.bold ? 'bold' : 'normal'); doc.setFontSize(Math.max(2, t.fs * W / 0.3528));
+      try {
+        if (t.bl != null) doc.text(String(t.text), X + t.x * W, Y + t.bl * H, { baseline: 'alphabetic', horizontalScale: t.sx || 1 });
+        else doc.text(String(t.text), X + t.x * W, Y + t.y * H, { baseline: 'top' });
+      } catch (e) { /* karakter tidak didukung */ }
     });
     doc.setTextColor(0, 0, 0); doc.setFont('helvetica', 'normal'); doc.setFillColor(255, 255, 255);
   }
-  function txSnap() { TX.undo.push(JSON.stringify(TX.items)); if (TX.undo.length > 40) TX.undo.shift(); $('#tx-undo').disabled = false; }
-  function txSel() { return TX.items.find(t => t.id === TX.sel) || null; }
+  /** v3.9: baca baris teks asli halaman PDF. null = tidak ada teks yang bisa diedit (hasil foto/scan). */
+  async function bacaLapisTeks(pg, v1, dariAplikasi) {
+    const L = window.pdfjsLib, O = L.OPS, ops = await pg.getOperatorList();
+    const kali = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+    const tampil = [O.showText, O.showSpacedText, O.nextLineShowText, O.nextLineSetSpacingShowText];
+    const gambar = [O.paintImageXObject, O.paintJpegXObject, O.paintInlineImageXObject, O.paintImageMaskXObject];
+    let mode = 0, ctm = [1, 0, 0, 1, 0, 0], tumpuk = [], terlihat = 0, gbrPenuh = false;
+    for (let k = 0; k < ops.fnArray.length; k++) {
+      const f = ops.fnArray[k], a = ops.argsArray[k];
+      if (f === O.save) tumpuk.push([mode, ctm]);
+      else if (f === O.restore) { const s = tumpuk.pop(); if (s) { mode = s[0]; ctm = s[1]; } }
+      else if (f === O.transform) ctm = kali(ctm, a);
+      else if (f === O.setTextRenderingMode) mode = a[0];
+      else if (tampil.indexOf(f) !== -1) { if (mode % 4 !== 3) terlihat++; }   // mode 3/7 = teks tak terlihat (lapisan OCR)
+      else if (gambar.indexOf(f) !== -1 && Math.hypot(ctm[0], ctm[1]) * Math.hypot(ctm[2], ctm[3]) >= 0.85 * v1.width * v1.height) gbrPenuh = true;
+    }
+    if (!terlihat || (dariAplikasi && gbrPenuh)) return null;        // scan/foto (termasuk PDF buatan aplikasi ini)
+    const tc = await pg.getTextContent(), vw = v1.width, vh = v1.height, potong = [];
+    tc.items.forEach(it => {
+      if (!it.str) return;
+      const m = L.Util.transform(v1.transform, it.transform), fh = Math.hypot(m[2], m[3]);
+      if (fh < 2 || Math.abs(m[1]) > fh * 0.02 || Math.abs(m[2]) > fh * 0.02) return;   // miring/berputar: lewati
+      const sty = tc.styles[it.fontName] || {};
+      let nama = ''; try { const fo = pg.commonObjs.get(it.fontName); nama = String((fo && fo.name) || ''); } catch (e) { /* belum dimuat */ }
+      const bold = /bold|black|heavy|semibold|demi/i.test(nama);
+      const serif = /times|roman|georgia|cambria|garamond|bookman|serif/i.test(nama.replace(/sans/ig, '')) || (!nama && sty.fontFamily === 'serif');
+      const asc = sty.ascent > 0.3 && sty.ascent < 1.2 ? sty.ascent : 0.85, desc = sty.descent < 0 && sty.descent > -0.6 ? sty.descent : -0.2;
+      potong.push({ x: m[4], bl: m[5], w: Math.abs(it.width), fh: fh, asc: asc, desc: desc, text: it.str, bold: bold, serif: serif });
+    });
+    potong.sort((p, q) => p.bl - q.bl);
+    const baris = [];
+    potong.forEach(p => { const b = baris[baris.length - 1]; if (b && Math.abs(b.bl - p.bl) < Math.max(b.fh, p.fh) * 0.35) b.isi.push(p); else baris.push({ bl: p.bl, fh: p.fh, isi: [p] }); });
+    const hasil = [];
+    baris.forEach(b => {
+      b.isi.sort((p, q) => p.x - q.x);
+      let seg = null;
+      const tutup = () => { if (seg && seg.text.trim()) hasil.push(seg); seg = null; };
+      b.isi.forEach(p => {
+        if (/^\s+$/.test(p.text) && p.w > p.fh * 0.8) { tutup(); return; }      // spasi lebar = pemisah kolom
+        const jarak = seg ? p.x - (seg.x + seg.w) : 0;
+        if (seg && seg.bold === p.bold && seg.serif === p.serif && Math.abs(seg.fh - p.fh) < seg.fh * 0.15 && jarak < seg.fh * 0.6 && jarak > -seg.fh * 0.5) {
+          if (jarak > seg.fh * 0.12 && !/\s$/.test(seg.text) && !/^\s/.test(p.text)) seg.text += ' ';
+          seg.text += p.text; seg.w = Math.max(seg.w, p.x + p.w - seg.x); seg.asc = Math.max(seg.asc, p.asc); seg.desc = Math.min(seg.desc, p.desc);
+        } else { tutup(); seg = Object.assign({}, p); }
+      });
+      tutup();
+    });
+    return hasil.slice(0, 1500).map(s => {
+      const lead = s.text.length - s.text.replace(/^\s+/, '').length, text = s.text.trim();
+      const x = s.x + (lead ? txLebar(s.text.slice(0, lead), s.serif, s.bold) * s.fh : 0);
+      const w = Math.max(1, s.w - (x - s.x)), ukur = txLebar(text, s.serif, s.bold) * s.fh;
+      const top = s.bl - s.fh * s.asc;
+      return { x: x / vw, y: top / vh, w: w / vw, h: s.fh * (s.asc - s.desc) / vh, bl: s.bl / vh, fs: s.fh / vw, text: text, bold: s.bold, serif: s.serif, sx: Math.max(0.5, Math.min(1.4, ukur > 0 ? w / ukur : 1)) };
+    });
+  }
+  function txSnap() { TX.undo.push(JSON.stringify(TX.items)); if (TX.undo.length > 60) TX.undo.shift(); $('#tx-undo').disabled = false; }
+  function txLapis() { const p = S.pages[TX.i]; return (p && p.lapisTeks) || []; }
   function txLayout() {
-    const st = $('#tx-stage'), img = $('#tx-img'), p = S.pages[TX.i];
+    const st = $('#tx-stage'), p = S.pages[TX.i];
     if (!st || !p || !st.clientWidth) return;
-    const s = Math.min((st.clientWidth - 16) / p.w, (st.clientHeight - 16) / p.h);
+    const s = Math.min(st.clientWidth - 48, 900) / p.w;
     TX.pageW = Math.round(p.w * s); TX.pageH = Math.round(p.h * s);
     const pg = $('#tx-page'); pg.style.width = TX.pageW + 'px'; pg.style.height = TX.pageH + 'px';
-    img.style.width = '100%'; img.style.height = '100%';
     txRender();
+    if (TX.edit >= 0) txPasangInput();
+  }
+  function txTeksHtml(t) {
+    const W = TX.pageW, H = TX.pageH, f = t.fs * W, serif = t.font === 'times';
+    const top = t.bl != null ? t.bl * H - TX_BASE * f : t.y * H;
+    return '<div class="tx-text" style="left:' + t.x * W + 'px;top:' + top + 'px;font:' + txFont(serif, t.bold, f).replace(/"/g, '&quot;') + ';color:' + t.color + (t.sx && t.sx !== 1 ? ';transform:scaleX(' + t.sx + ')' : '') + '">' + esc(t.text) + '</div>';
   }
   function txRender() {
-    const W = TX.pageW, H = TX.pageH;
-    $('#tx-layer').innerHTML = TX.items.map(t => {
-      const on = t.id === TX.sel ? ' on' : '';
-      const del = on ? '<span class="tx-x" data-txdel="' + t.id + '" aria-label="Hapus">×</span>' : '';
-      if (t.type === 'cover') return '<div class="tx-item tx-cover' + on + '" data-tid="' + t.id + '" style="left:' + t.x * W + 'px;top:' + t.y * H + 'px;width:' + t.w * W + 'px;height:' + t.h * H + 'px;background:' + t.bg + '">' + del + '</div>';
-      return '<div class="tx-item tx-text' + on + '" data-tid="' + t.id + '" style="left:' + t.x * W + 'px;top:' + t.y * H + 'px;font-size:' + t.fs * W + 'px;color:' + t.color + ';font-weight:' + (t.bold ? 700 : 400) + '">' + (esc(t.text) || '<span class="tx-ph">Ketik teks…</span>') + del + '</div>';
-    }).join('');
-    const s = txSel(), isText = s && s.type === 'text';
-    $('#tx-input').disabled = !isText; $('#tx-input').value = isText ? s.text : '';
-    $('#tx-input').placeholder = isText ? 'Ketik teks…' : (TX.tool === 'tambah' ? 'Ketuk halaman untuk menambah teks' : 'Tarik kotak di halaman');
-    $('#tx-props').classList.toggle('mati', !isText);
-    $('#tx-size').textContent = isText ? Math.round(s.fs * TX_PT) : '–';
-    $('#tx-bold').setAttribute('aria-pressed', String(!!(isText && s.bold)));
-    $$('#tx-props [data-color]').forEach(b => b.setAttribute('aria-pressed', String(!!(isText && s.color === b.dataset.color))));
-  }
-  function txHint() {
-    $('#tx-hint').textContent = { tambah: 'Ketuk halaman di tempat teks mau ditaruh. Geser teks untuk memindahkan.', ganti: 'Tarik kotak di atas tulisan lama → tertutup warna kertas → ketik tulisan baru.', hapus: 'Tarik kotak di atas tulisan atau coretan yang mau ditutup warna kertas.' }[TX.tool];
-    $$('.tx-tools [data-t]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.t === TX.tool)));
+    const W = TX.pageW, H = TX.pageH, L = txLapis(), html = [];
+    TX.items.forEach(t => { if (t.type === 'cover') html.push('<div class="tx-cover" style="left:' + t.x * W + 'px;top:' + t.y * H + 'px;width:' + t.w * W + 'px;height:' + t.h * H + 'px;background:' + t.bg + '"></div>'); });
+    TX.items.forEach(t => { if (t.type === 'text' && String(t.text || '').trim() && !(TX.edit >= 0 && t.src === TX.edit)) html.push(txTeksHtml(t)); });
+    L.forEach((b, k) => {
+      if (k === TX.edit) return;
+      const t = TX.items.find(q => q.type === 'text' && q.src === k), ubah = TX.items.some(q => q.src === k);
+      const lebar = Math.max(b.w * W, t ? txLebar(t.text, b.serif, t.bold) * t.fs * W * (b.sx || 1) : 0);
+      html.push('<div class="tx-line' + (ubah ? ' ubah' : '') + '" data-k="' + k + '" title="Klik untuk mengubah" style="left:' + (b.x * W - 2) + 'px;top:' + (b.y * H - 1) + 'px;width:' + (lebar + 4) + 'px;height:' + (b.h * H + 2) + 'px"></div>');
+    });
+    $('#tx-layer').innerHTML = html.join('');
+    const s = TX.edit >= 0 ? TX.st : null;
+    $('#tx-props').classList.toggle('mati', !s);
+    $('#tx-size').textContent = s ? Math.round(s.fs * TX_PT) : '–';
+    $('#tx-bold').setAttribute('aria-pressed', String(!!(s && s.bold)));
+    $$('#tx-props [data-color]').forEach(b => b.setAttribute('aria-pressed', String(!!(s && s.color.toLowerCase() === b.dataset.color.toLowerCase()))));
+    const n = TX.items.filter(t => t.src != null && t.type === 'cover').length;
+    $('#tx-sub').textContent = L.length + ' baris teks · ' + (n ? n + ' diubah' : 'klik baris untuk mengubah');
   }
   /** Warna kertas di sekeliling kotak (median), supaya tutupan menyatu dengan latar. */
   function txWarna(x, y, w, h) {
@@ -2653,33 +2727,93 @@
     const med = a => { a.sort((p, q) => p - q); return a[a.length >> 1]; };
     return '#' + [med(r), med(g), med(b)].map(v => v.toString(16).padStart(2, '0')).join('');
   }
+  /** Warna tinta tulisan asli: rata-rata piksel tergelap di dalam kotak baris. */
+  function txTinta(b) {
+    const c = TX.sample; if (!c) return '#000000';
+    const W = c.width, H = c.height, x0 = Math.max(0, Math.floor(b.x * W)), y0 = Math.max(0, Math.floor(b.y * H)), w = Math.max(1, Math.min(W - x0, Math.ceil(b.w * W))), h = Math.max(1, Math.min(H - y0, Math.ceil(b.h * H)));
+    const d = c.getContext('2d').getImageData(x0, y0, w, h).data, px = [];
+    for (let k = 0; k < d.length; k += 4) px.push([d[k] * 0.299 + d[k + 1] * 0.587 + d[k + 2] * 0.114, d[k], d[k + 1], d[k + 2]]);
+    px.sort((p, q) => p[0] - q[0]);
+    const n = Math.max(1, Math.round(px.length * 0.12)), s = [0, 0, 0, 0];
+    for (let k = 0; k < n; k++) for (let j = 0; j < 4; j++) s[j] += px[k][j];
+    const L = s[0] / n, rgb = [s[1] / n, s[2] / n, s[3] / n].map(Math.round);
+    if (L > 150 || (L < 90 && Math.max.apply(null, rgb) - Math.min.apply(null, rgb) < 35)) return '#000000';
+    return '#' + rgb.map(v => v.toString(16).padStart(2, '0')).join('');
+  }
+  function txKotakTutup(b) { const px = b.fs * 0.15, py = b.h * 0.1; return { x: Math.max(0, b.x - px * 0.4), y: Math.max(0, b.y - py), w: b.w + px * 0.8, h: b.h + py * 2 }; }
+  function txMulai(k, cx) {
+    const b = txLapis()[k]; if (!b) return;
+    const t = TX.items.find(q => q.type === 'text' && q.src === k), ada = TX.items.some(q => q.src === k);
+    if (b.tinta == null) b.tinta = txTinta(b);
+    TX.edit = k;
+    TX.st = { text: ada ? (t ? t.text : '') : b.text, fs: t ? t.fs : b.fs, bold: t ? t.bold : b.bold, color: t ? t.color : b.tinta };
+    txRender(); txPasangInput(cx);
+  }
+  function txPasangInput(cx) {
+    const k = TX.edit, b = txLapis()[k], s = TX.st, inp = $('#tx-edit'); if (!b || !s) return;
+    const W = TX.pageW, H = TX.pageH, f = s.fs * W, sx = b.sx || 1, kt = txKotakTutup(b);
+    if (TX.bg[k] == null) TX.bg[k] = txWarna(kt.x, kt.y, kt.w, kt.h);
+    if (inp.value !== s.text) inp.value = s.text;
+    inp.classList.remove('hidden');
+    Object.assign(inp.style, {
+      left: (b.x * W - 3) + 'px', top: (b.bl * H - TX_BASE * f - 2) + 'px', height: (f + 4) + 'px', font: txFont(b.serif, s.bold, f), lineHeight: (f + 4) + 'px',
+      color: s.color, background: TX.bg[k], transform: sx !== 1 ? 'scaleX(' + sx + ')' : '',
+      width: Math.max(b.w * W / sx + 16, txLebar(s.text, b.serif, s.bold) * f + 16, 40) + 'px'
+    });
+    if (document.activeElement !== inp) inp.focus({ preventScroll: true });
+    if (cx != null) {                                  // taruh kursor dekat titik klik
+      const rel = (cx - b.x * W) / (f * sx); let i = 0;
+      while (i < s.text.length && txLebar(s.text.slice(0, i + 1), b.serif, s.bold) < rel - txLebar(s.text.charAt(i), b.serif, s.bold) / 2) i++;
+      if (rel > txLebar(s.text, b.serif, s.bold)) i = s.text.length;
+      try { inp.setSelectionRange(i, i); } catch (e) { /* abaikan */ }
+    }
+  }
+  function txSelesaiKetik(simpan) {
+    const k = TX.edit; if (k < 0) return;
+    const b = txLapis()[k], s = TX.st;
+    TX.edit = -1; TX.st = null;
+    $('#tx-edit').classList.add('hidden');
+    if (simpan && b && s) {
+      const lama = JSON.stringify(TX.items.filter(t => t.src === k).map(t => { const c = Object.assign({}, t); delete c.id; return c; }));
+      const asli = s.text === b.text && Math.abs(s.fs - b.fs) < 1e-9 && s.bold === b.bold && s.color === b.tinta;
+      const baru = [];
+      if (!asli) {
+        const kt = txKotakTutup(b);
+        baru.push({ type: 'cover', src: k, x: kt.x, y: kt.y, w: kt.w, h: kt.h, bg: TX.bg[k] || '#FFFFFF' });
+        if (s.text.trim()) baru.push({ type: 'text', src: k, x: b.x, y: b.y, bl: b.bl, fs: s.fs, text: s.text, bold: s.bold, color: s.color, font: b.serif ? 'times' : 'helvetica', sx: b.sx || 1 });
+      }
+      if (JSON.stringify(baru) !== lama) {
+        txSnap();
+        TX.items = TX.items.filter(t => t.src !== k).concat(baru.map(t => Object.assign({ id: uid() }, t)));
+      }
+    }
+    txRender();
+  }
   async function bukaEditTeks(i) {
     const p = S.pages[i]; if (!p) return;
-    TX.i = i; TX.items = JSON.parse(JSON.stringify(p.teks || [])); TX.sel = ''; TX.undo = []; TX.tool = 'tambah'; TX.drag = null;
+    if (!isLaptop() || !(p.lapisTeks && p.lapisTeks.length)) { toast('Edit teks hanya untuk PDF asli, di laptop.', true); return; }
+    TX.i = i; TX.items = JSON.parse(JSON.stringify(p.teks || [])); TX.undo = []; TX.edit = -1; TX.st = null; TX.bg = {};
     if (TX.url) URL.revokeObjectURL(TX.url);
     TX.url = URL.createObjectURL(p.fullBlob);
     $('#tx-img').src = TX.url;
-    $('#tx-title').textContent = 'Edit Teks · Hal. ' + (i + 1);
-    $('#tx-undo').disabled = true;
+    $('#tx-title').textContent = 'Edit Teks · Halaman ' + (i + 1) + ' dari ' + S.pages.length;
+    $('#tx-undo').disabled = true; $('#tx-edit').classList.add('hidden'); $('#tx-stage').scrollTop = 0;
     show('text');
-    txHint(); requestAnimationFrame(txLayout);
+    requestAnimationFrame(txLayout);
     TX.sample = null;
-    try { TX.sample = downscale(await blobToCanvas(p.fullBlob), 1200); } catch (e) { /* tutupan memakai putih */ }
+    try { TX.sample = downscale(await blobToCanvas(p.fullBlob), 1600); } catch (e) { /* tutupan memakai putih */ }
   }
-  function txTitik(e) {
-    const r = $('#tx-page').getBoundingClientRect();
-    return { x: Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), y: Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)) };
-  }
-  function txTutup() { if (TX.url) { URL.revokeObjectURL(TX.url); TX.url = ''; } $('#tx-img').removeAttribute('src'); TX.sample = null; }
+  function txTutup() { TX.edit = -1; TX.st = null; $('#tx-edit').classList.add('hidden'); if (TX.url) { URL.revokeObjectURL(TX.url); TX.url = ''; } $('#tx-img').removeAttribute('src'); TX.sample = null; }
+  function txUbahGaya(fn) { if (TX.edit < 0 || !TX.st) return; fn(TX.st); txRender(); txPasangInput(); }
   Object.assign(ACT, {
     'page-text': () => { closeSheet(); bukaEditTeks(S.menuPage); },
-    'tx-tool': el => { TX.tool = el.dataset.t; TX.sel = ''; txHint(); txRender(); },
-    'tx-undo': () => { if (!TX.undo.length) return; TX.items = JSON.parse(TX.undo.pop()); TX.sel = ''; $('#tx-undo').disabled = !TX.undo.length; txRender(); },
-    'tx-size': el => { const s = txSel(); if (!s || s.type !== 'text') return; txSnap(); s.fs = Math.max(4, Math.min(120, Math.round(s.fs * TX_PT) + (+el.dataset.d))) / TX_PT; txRender(); },
-    'tx-bold': () => { const s = txSel(); if (!s || s.type !== 'text') return; txSnap(); s.bold = !s.bold; txRender(); },
-    'tx-color': el => { const s = txSel(); if (!s || s.type !== 'text') return; txSnap(); s.color = el.dataset.color; txRender(); },
+    'tx-undo': () => { if (TX.edit >= 0) txSelesaiKetik(false); if (!TX.undo.length) return; TX.items = JSON.parse(TX.undo.pop()); $('#tx-undo').disabled = !TX.undo.length; txRender(); },
+    'tx-size': el => txUbahGaya(s => { s.fs = Math.max(4, Math.min(120, Math.round(s.fs * TX_PT) + (+el.dataset.d))) / TX_PT; }),
+    'tx-bold': () => txUbahGaya(s => { s.bold = !s.bold; }),
+    'tx-color': el => txUbahGaya(s => { s.color = el.dataset.color; }),
     'tx-back': () => { txTutup(); show('save'); renderPages(); },
     'tx-done': () => {
+      txSelesaiKetik(true);
       const p = S.pages[TX.i];
       if (p) {
         p.teks = TX.items.filter(t => t.type === 'cover' || String(t.text || '').trim());
@@ -2687,70 +2821,33 @@
         S.lastPdf = null;
       }
       txTutup(); show('save'); renderPages();
-      if (p && p.teks) toast('Teks disimpan di halaman ' + (TX.i + 1) + '.');
+      if (p && p.teks) toast('Perubahan teks disimpan di halaman ' + (TX.i + 1) + '.');
     }
   });
   document.addEventListener('input', e => {
-    if (e.target.id !== 'tx-input') return;
-    const s = txSel(); if (!s || s.type !== 'text') return;
-    if (!TX.ketik) { txSnap(); TX.ketik = true; }
-    s.text = e.target.value;
-    const el = $('#tx-layer [data-tid="' + s.id + '"]');
-    if (el) el.innerHTML = (esc(s.text) || '<span class="tx-ph">Ketik teks…</span>') + '<span class="tx-x" data-txdel="' + s.id + '" aria-label="Hapus">×</span>';
+    if (e.target.id !== 'tx-edit' || TX.edit < 0 || !TX.st) return;
+    TX.st.text = e.target.value;
+    const b = txLapis()[TX.edit], f = TX.st.fs * TX.pageW;
+    if (b) e.target.style.width = Math.max(b.w * TX.pageW / (b.sx || 1) + 16, txLebar(TX.st.text, b.serif, TX.st.bold) * f + 16, 40) + 'px';
   });
-  document.addEventListener('focusout', e => { if (e.target.id === 'tx-input') TX.ketik = false; });
+  document.addEventListener('keydown', e => {
+    if (e.target.id !== 'tx-edit') return;
+    if (e.key === 'Enter') { e.preventDefault(); txSelesaiKetik(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); txSelesaiKetik(false); }
+  });
+  document.addEventListener('focusout', e => { if (e.target.id === 'tx-edit' && TX.edit >= 0 && S.screen === 'text') txSelesaiKetik(true); });
+  // tombol gaya tidak boleh mencuri fokus dari kotak ketik
+  document.addEventListener('mousedown', e => {
+    if (S.screen !== 'text') return;
+    if (e.target.closest && (e.target.closest('#tx-props') || (e.target.closest('#tx-page') && e.target.id !== 'tx-edit'))) e.preventDefault();
+  });
   document.addEventListener('pointerdown', e => {
-    const pg = e.target.closest && e.target.closest('#tx-page'); if (!pg || S.screen !== 'text') return;
+    if (S.screen !== 'text' || !e.target.closest) return;
+    const pg = e.target.closest('#tx-page'); if (!pg || e.target.id === 'tx-edit') return;
     e.preventDefault();
-    const del = e.target.closest('[data-txdel]');
-    if (del) { txSnap(); TX.items = TX.items.filter(t => t.id !== del.dataset.txdel); TX.sel = ''; txRender(); return; }
-    const p0 = txTitik(e), it = e.target.closest('[data-tid]');
-    if (it) {
-      const t = TX.items.find(q => q.id === it.dataset.tid); if (!t) return;
-      TX.sel = t.id; txSnap();
-      TX.drag = { mode: 'move', t: t, ox: p0.x - t.x, oy: p0.y - t.y, moved: false };
-      txRender();
-    } else {
-      TX.sel = '';
-      TX.drag = { mode: TX.tool === 'tambah' ? 'tap' : 'rect', x0: p0.x, y0: p0.y, moved: false };
-      if (TX.drag.mode === 'rect') { const b = $('#tx-drag'); b.classList.remove('hidden'); Object.assign(b.style, { left: p0.x * TX.pageW + 'px', top: p0.y * TX.pageH + 'px', width: '0px', height: '0px' }); }
-      txRender();
-    }
-    try { pg.setPointerCapture(e.pointerId); } catch (er) { /* abaikan */ }
-  });
-  document.addEventListener('pointermove', e => {
-    const D = TX.drag; if (!D || S.screen !== 'text') return;
-    const p = txTitik(e);
-    if (D.mode === 'move') {
-      D.moved = true;
-      D.t.x = Math.max(0, Math.min(0.98, p.x - D.ox)); D.t.y = Math.max(0, Math.min(0.98, p.y - D.oy));
-      const el = $('#tx-layer [data-tid="' + D.t.id + '"]'); if (el) { el.style.left = D.t.x * TX.pageW + 'px'; el.style.top = D.t.y * TX.pageH + 'px'; }
-    } else if (D.mode === 'rect') {
-      D.moved = true;
-      const b = $('#tx-drag'), x = Math.min(D.x0, p.x), y = Math.min(D.y0, p.y);
-      Object.assign(b.style, { left: x * TX.pageW + 'px', top: y * TX.pageH + 'px', width: Math.abs(p.x - D.x0) * TX.pageW + 'px', height: Math.abs(p.y - D.y0) * TX.pageH + 'px' });
-    }
-  });
-  document.addEventListener('pointerup', e => {
-    const D = TX.drag; if (!D || S.screen !== 'text') return;
-    TX.drag = null;
-    const p = txTitik(e);
-    if (D.mode === 'move') { if (!D.moved) TX.undo.pop(); $('#tx-undo').disabled = !TX.undo.length; txRender(); if (D.t.type === 'text') $('#tx-input').focus(); return; }
-    if (D.mode === 'tap') {
-      txSnap();
-      const t = { id: uid(), type: 'text', x: Math.min(p.x, 0.9), y: Math.min(p.y, 0.97), fs: 12 / TX_PT, text: '', bold: false, color: '#0F172A' };
-      TX.items.push(t); TX.sel = t.id; txRender(); $('#tx-input').focus();
-      return;
-    }
-    $('#tx-drag').classList.add('hidden');
-    const x = Math.min(D.x0, p.x), y = Math.min(D.y0, p.y), w = Math.abs(p.x - D.x0), h = Math.abs(p.y - D.y0);
-    if (w * TX.pageW < 8 || h * TX.pageH < 6) { txRender(); return; }
-    txSnap();
-    TX.items.push({ id: uid(), type: 'cover', x: x, y: y, w: w, h: h, bg: txWarna(x, y, w, h) });
-    if (TX.tool === 'ganti') {
-      const t = { id: uid(), type: 'text', x: x + w * 0.01, y: y + h * 0.12, fs: Math.max(4 / TX_PT, (h * TX.pageH * 0.72) / TX.pageW), text: '', bold: false, color: '#1E293B' };
-      TX.items.push(t); TX.sel = t.id; txRender(); $('#tx-input').focus();
-    } else { TX.sel = ''; txRender(); }
+    const ln = e.target.closest('[data-k]');
+    if (TX.edit >= 0) txSelesaiKetik(true);
+    if (ln) { const r = pg.getBoundingClientRect(); txMulai(+ln.dataset.k, e.clientX - r.left); }
   });
   window.addEventListener('resize', () => { if (S.screen === 'text') txLayout(); });
 

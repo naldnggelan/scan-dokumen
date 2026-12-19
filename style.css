@@ -586,28 +586,27 @@ html, body { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; text-siz
 /* ============================================================
    v3.8 · EDIT TEKS
    ============================================================ */
+/* v3.9 · EDIT TEKS gaya Nitro (khusus laptop) */
 .tx-screen { background: var(--bg); color: var(--text); }
 .tx-screen.active { height: 100dvh; }
-.tx-screen .top-bar { gap: 8px; }
-.tx-screen .bar-title { flex: 1; }
+.tx-screen .top-bar { gap: 12px; flex-wrap: nowrap; }
+.tx-head { flex: 1; min-width: 0; }
+.tx-head .bar-title { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tx-sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tx-screen .icon-btn:disabled { opacity: 0.35; }
-.tx-done { height: 40px; padding: 0 14px; display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
-.tx-hint { margin: 0 14px 6px; background: #FEF3C7; border: 1px solid var(--gold); border-radius: 12px; padding: 8px 12px; font-size: 12px; color: #92400E; line-height: 1.45; }
-.tx-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 8px; box-sizing: border-box; overflow: hidden; }
-.tx-page { position: relative; background: #FFFFFF; box-shadow: 0 4px 14px rgba(15, 23, 42, 0.15); touch-action: none; user-select: none; -webkit-user-select: none; cursor: crosshair; }
-.tx-page img { display: block; pointer-events: none; }
+.tx-done { height: 40px; padding: 0 16px; display: inline-flex; align-items: center; gap: 6px; font-size: 14px; flex-shrink: 0; }
+.tx-hint { margin: 0 20px 8px; background: #FEF3C7; border: 1px solid var(--gold); border-radius: 12px; padding: 8px 12px; font-size: 12.5px; color: #92400E; line-height: 1.45; }
+.tx-stage { flex: 1; min-height: 0; overflow: auto; padding: 12px 24px 40px; box-sizing: border-box; }
+.tx-page { position: relative; margin: 0 auto; background: #FFFFFF; box-shadow: 0 6px 18px rgba(15, 23, 42, 0.18); user-select: none; -webkit-user-select: none; }
+.tx-page img { display: block; width: 100%; height: 100%; pointer-events: none; }
 .tx-layer { position: absolute; inset: 0; }
-.tx-item { position: absolute; box-sizing: border-box; cursor: move; }
-.tx-text { line-height: 1; white-space: pre; font-family: Helvetica, Arial, sans-serif; padding: 0; }
-.tx-text.on, .tx-cover.on { outline: 2px dashed var(--navy); outline-offset: 2px; }
-.tx-cover:not(.on) { outline: 1px dashed rgba(11, 59, 111, 0.25); }
-.tx-ph { color: #94A3B8; font-weight: 400; font-size: 13px; }
-.tx-x { position: absolute; top: -26px; left: -4px; width: 22px; height: 22px; line-height: 22px !important; border-radius: 10px; background: var(--danger, #DC2626); color: #FFFFFF; font: 700 14px/20px sans-serif; text-align: center; cursor: pointer; }
-.tx-drag { position: absolute; border: 2px solid var(--gold); background: rgba(242, 183, 5, 0.15); pointer-events: none; }
-.tx-panel { display: flex; flex-direction: column; gap: 8px; padding: 8px 14px calc(14px + var(--safe-b)); }
-#tx-input { height: 46px; border-radius: 12px; border: 2px solid var(--navy); background: var(--bg2); color: var(--text); font-size: 15px; padding: 0 12px; outline: none; }
-#tx-input:disabled { border-color: var(--line2); }
-.tx-props { display: flex; align-items: center; gap: 10px; background: var(--bg2); border-radius: 14px; padding: 7px 10px; }
+.tx-cover { position: absolute; pointer-events: none; }
+.tx-text { position: absolute; line-height: 1; white-space: pre; transform-origin: 0 0; pointer-events: none; }
+.tx-line { position: absolute; box-sizing: border-box; border-radius: 2px; outline: 1px dashed rgba(11, 59, 111, 0.28); cursor: text; }
+.tx-line:hover { outline: 2px solid #0B3B6F; background: rgba(11, 59, 111, 0.06); }
+.tx-line.ubah { outline: 1px dashed rgba(217, 119, 6, 0.9); }
+.tx-edit { position: absolute; box-sizing: content-box; padding: 0 3px; margin: 0; border: 0; border-radius: 2px; outline: 2px solid #0B3B6F; outline-offset: 1px; transform-origin: 0 0; white-space: pre; z-index: 2; }
+.tx-props { display: flex; align-items: center; gap: 10px; background: var(--bg2); border-radius: 14px; padding: 6px 10px; flex-shrink: 0; }
 .tx-props.mati { opacity: 0.45; pointer-events: none; }
 .tx-sz { display: flex; align-items: center; border: 1px solid var(--line2); border-radius: 9px; }
 .tx-sz button { border: 0; background: none; font: inherit; font-size: 13px; font-weight: 700; padding: 5px 10px; color: var(--text); cursor: pointer; }
@@ -616,10 +615,4 @@ html, body { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; text-siz
 .tx-b[aria-pressed="true"] { background: var(--navy); color: #FFFFFF; border-color: var(--navy); }
 .tx-c { width: 24px; height: 24px; border-radius: 12px; border: 0; cursor: pointer; }
 .tx-c[aria-pressed="true"] { box-shadow: 0 0 0 2px #FFFFFF, 0 0 0 4px var(--navy); }
-.tx-tools { display: flex; }
-.tx-tools button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; border: 0; background: none; font: inherit; font-size: 11px; font-weight: 600; color: var(--text2); cursor: pointer; }
-.tx-tools button span { width: 44px; height: 44px; border-radius: 13px; background: var(--bg2); display: flex; align-items: center; justify-content: center; box-sizing: border-box; }
-.tx-tools button[aria-pressed="true"] { color: var(--navy); font-weight: 700; }
-.tx-tools button[aria-pressed="true"] span { background: #FEF3C7; border: 2px solid var(--gold); }
-.page-tile .tks { position: absolute; left: 4px; bottom: 26px; font-size: 9px; font-weight: 800; background: var(--gold); color: #0B1B33; border-radius: 4px; padding: 1px 4px; }
-@media (min-width: 1024px) { #scr-text.screen { max-width: 980px; } }
+@media (min-width: 1024px) { #scr-text.screen { max-width: none; } }
