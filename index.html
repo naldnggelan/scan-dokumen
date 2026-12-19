@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=39e">
+<link rel="stylesheet" href="style.css?v=39f">
 </head>
 <body>
 
@@ -522,6 +522,7 @@
   <div class="top-bar">
     <button class="icon-btn" data-act="tx-back" aria-label="Batal"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
     <div class="tx-head"><h1 class="bar-title" id="tx-title">Edit Teks</h1><div class="tx-sub" id="tx-sub"></div></div>
+    <button class="btn tx-ttd-btn" id="tx-ttd-btn" data-act="tx-ttd-menu" aria-expanded="false"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21c3-1 5-3 7-6l7-7a2 2 0 0 0-3-3l-7 7c-3 2-5 4-6 7z"/><path d="M14 21h7"/></svg> Tanda tangan</button>
     <div class="tx-props mati" id="tx-props">
       <div class="tx-sz"><button data-act="tx-size" data-d="-1" aria-label="Perkecil huruf">A−</button><span id="tx-size">–</span><button data-act="tx-size" data-d="1" aria-label="Perbesar huruf">A+</button></div>
       <button id="tx-bold" class="tx-b" data-act="tx-bold" aria-pressed="false" aria-label="Tebal">B</button>
@@ -532,7 +533,13 @@
     <button class="icon-btn" id="tx-undo" data-act="tx-undo" aria-label="Urungkan" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/></svg></button>
     <button class="btn btn-primary tx-done" data-act="tx-done"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Selesai</button>
   </div>
-  <div class="tx-hint">Klik baris tulisan untuk mengubahnya. <b>Enter</b> = selesai, <b>Esc</b> = batal. Ketik ulang tulisan aslinya untuk mengembalikan.</div>
+  <div class="tx-ttd-pop hidden" id="tx-ttd-pop" role="dialog" aria-label="Pilih tanda tangan">
+    <b class="tx-pop-t">Pilih tanda tangan</b>
+    <div class="tx-pop-s">Klik salah satu → muncul di halaman, lalu geser &amp; atur ukurannya.</div>
+    <div class="tx-pop-list" id="tx-ttd-list"></div>
+    <div class="tx-pop-btns"><button class="btn btn-ghost" data-act="tx-ttd-baru"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21c3-1 5-3 7-6l7-7a2 2 0 0 0-3-3l-7 7c-3 2-5 4-6 7z"/><path d="M14 21h7"/></svg> Buat baru</button><label class="btn btn-ghost" id="tx-ttd-foto">Dari foto / galeri<input type="file" accept="image/*" data-change="sig-gallery" hidden></label></div>
+  </div>
+  <div class="tx-hint">Klik baris tulisan untuk mengubahnya. <b>Enter</b> = selesai, <b>Esc</b> = batal. Ketik ulang tulisan aslinya untuk mengembalikan. <span id="tx-hint-ttd" class="hidden">Tanda tangan: geser untuk memindah, tarik sudut biru untuk ukuran, × untuk hapus.</span></div>
   <div class="tx-stage" id="tx-stage">
     <div class="tx-page" id="tx-page"><img id="tx-img" alt="" draggable="false"><div id="tx-layer" class="tx-layer"></div><input id="tx-edit" class="tx-edit hidden" type="text" autocomplete="off" spellcheck="false" aria-label="Ubah teks"></div>
   </div>
@@ -622,6 +629,6 @@
 <script src="config.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="app.js?v=39e"></script>
+<script src="app.js?v=39f"></script>
 </body>
 </html>

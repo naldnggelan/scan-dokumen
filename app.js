@@ -1709,6 +1709,7 @@
       sig = ttdList().find(t => t.id === SIG.sel);
       if (!sig) { toast('Tanda tangan dulu di kotak putih.', true); return; }
     }
+    if (SIG.dariTeks) { txDariTtd(sig); return; }   // v3.9f: dipilih dari layar Edit Teks
     const p = S.pages[S.signPage]; if (!p) { show('save'); return; }
     p.ttd = p.ttd || [];
     const rec = { sid: sig.id, data: sig.data, ar: sig.ar };
@@ -1956,6 +1957,7 @@
       if (i >= 0) openPlace(); else openSignPad('add');
     },
     'sign-pad-back': () => {
+      if (SIG.dariTeks) { txDariTtd(null); return; }   // v3.9f
       const p = S.pages[S.signPage];
       if (p && p.ttd && p.ttd.length) openPlace(); else { show('save'); renderPages(); renderSignCard(); }
     },
@@ -2173,6 +2175,7 @@
   }
   function sigBackToPad() {
     if (SCAN.home) { goHome(); return; }
+    if (SIG.dariTeks) { txDariTtd(null); return; }   // v3.9f
     show('sign-pad');
     sigTab('foto'); renderSavedSigs();
   }
@@ -2612,7 +2615,7 @@
   // x, y, w, h, bl = pecahan lebar/tinggi halaman; fs = ukuran huruf sebagai pecahan lebar halaman
   // ============================================================
   const IC_T = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7V5h16v2M9 19h6M12 5v14"/></svg>';
-  const TX = { i: -1, items: [], undo: [], url: '', sample: null, pageW: 0, pageH: 0, edit: -1, st: null, bg: {} };
+  const TX = { i: -1, items: [], undo: [], url: '', sample: null, pageW: 0, pageH: 0, edit: -1, st: null, bg: {}, ttd: [], sigAktif: -1, drag: null };
   const TX_PT = 595;                                   // lebar A4 dalam pt → angka ukuran huruf yang ramah
   const TX_BASE = 0.8465;                              // garis dasar dari atas kotak (line-height 1, Arial/Times)
   const isLaptop = () => window.matchMedia('(min-width: 1024px)').matches;
@@ -2741,14 +2744,20 @@
       const lebar = Math.max(b.w * W, t ? txLebar(t.text, b.serif, t.bold) * t.fs * W * (b.sx || 1) : 0);
       html.push('<div class="tx-line' + (ubah ? ' ubah' : '') + '" data-k="' + k + '" title="Klik untuk mengubah" style="left:' + (b.x * W - 2) + 'px;top:' + (b.y * H - 1) + 'px;width:' + (lebar + 4) + 'px;height:' + (b.h * H + 2) + 'px"></div>');
     });
+    const p0 = S.pages[TX.i];
+    TX.ttd.forEach((t, i) => {   // v3.9f: tanda tangan
+      const hF = t.w * p0.w / t.ar / p0.h;
+      html.push('<div class="tx-sig' + (i === TX.sigAktif ? ' on' : '') + '" data-si="' + i + '" style="left:' + t.x * 100 + '%;top:' + t.y * 100 + '%;width:' + t.w * 100 + '%;height:' + hF * 100 + '%"><img src="' + t.data + '" alt="Tanda tangan" draggable="false"><button class="tx-sig-x" data-act="tx-ttd-del" data-i="' + i + '" aria-label="Hapus tanda tangan ini">×</button><span class="tx-sig-res" aria-hidden="true"></span></div>');
+    });
     $('#tx-layer').innerHTML = html.join('');
+    $('#tx-hint-ttd').classList.toggle('hidden', !TX.ttd.length);
     const s = TX.edit >= 0 ? TX.st : null;
     $('#tx-props').classList.toggle('mati', !s);
     $('#tx-size').textContent = s ? Math.round(s.fs * TX_PT) : '–';
     $('#tx-bold').setAttribute('aria-pressed', String(!!(s && s.bold)));
     $$('#tx-props [data-color]').forEach(b => b.setAttribute('aria-pressed', String(!!(s && s.color.toLowerCase() === b.dataset.color.toLowerCase()))));
     const n = TX.items.filter(t => t.src != null && t.type === 'cover').length;
-    $('#tx-sub').textContent = L.length + ' baris teks · ' + (n ? n + ' diubah' : 'klik baris untuk mengubah');
+    $('#tx-sub').textContent = L.length + ' baris teks · ' + (n ? n + ' diubah' : 'klik baris untuk mengubah') + (TX.ttd.length ? ' · ' + TX.ttd.length + ' tanda tangan' : '');
   }
   /** Warna kertas di sekeliling kotak (median), supaya tutupan menyatu dengan latar. */
   function txWarna(x, y, w, h) {
@@ -2828,6 +2837,7 @@
     const p = S.pages[i]; if (!p) return;
     if (!isLaptop() || !(p.lapisTeks && p.lapisTeks.length)) { toast('Edit teks hanya untuk PDF asli, di laptop.', true); return; }
     TX.i = i; TX.items = JSON.parse(JSON.stringify(p.teks || [])); TX.undo = []; TX.edit = -1; TX.st = null; TX.bg = {};
+    TX.ttd = (p.ttd || []).map(t => Object.assign({}, t)); TX.sigAktif = -1; txPopTutup();
     if (TX.url) URL.revokeObjectURL(TX.url);
     TX.url = URL.createObjectURL(p.fullBlob);
     $('#tx-img').src = TX.url;
@@ -2838,7 +2848,30 @@
     TX.sample = null;
     try { TX.sample = downscale(await blobToCanvas(p.fullBlob), 1600); } catch (e) { /* tutupan memakai putih */ }
   }
-  function txTutup() { TX.edit = -1; TX.st = null; $('#tx-edit').classList.add('hidden'); if (TX.url) { URL.revokeObjectURL(TX.url); TX.url = ''; } $('#tx-img').removeAttribute('src'); TX.sample = null; }
+  function txTutup() { txPopTutup(); TX.ttd = []; TX.sigAktif = -1; TX.edit = -1; TX.st = null; $('#tx-edit').classList.add('hidden'); if (TX.url) { URL.revokeObjectURL(TX.url); TX.url = ''; } $('#tx-img').removeAttribute('src'); TX.sample = null; }
+  // v3.9f · TANDA TANGAN di layar Edit Teks — memakai daftar tanda tangan yang sama dengan fitur Tanda tangan
+  function txPopBuka() {
+    const list = ttdList(), b = $('#tx-ttd-btn').getBoundingClientRect(), pop = $('#tx-ttd-pop');
+    $('#tx-ttd-list').innerHTML = list.map(t => '<button class="tx-pop-item" data-act="tx-ttd-pick" data-id="' + esc(t.id) + '"><img src="' + t.data + '" alt="Tanda tangan tersimpan">' + (t.src === 'foto' ? '<span>Foto</span>' : '') + '</button>').join('') ||
+      '<p class="muted small">Belum ada tanda tangan tersimpan. Buat baru atau ambil dari foto.</p>';
+    pop.classList.remove('hidden');
+    pop.style.top = (b.bottom + 8) + 'px';
+    pop.style.left = Math.max(12, Math.min(window.innerWidth - pop.offsetWidth - 12, b.left)) + 'px';
+    $('#tx-ttd-btn').setAttribute('aria-expanded', 'true');
+  }
+  function txPopTutup() { const p = $('#tx-ttd-pop'); if (p) p.classList.add('hidden'); const b = $('#tx-ttd-btn'); if (b) b.setAttribute('aria-expanded', 'false'); }
+  function txTambahTtd(sig) {
+    const p = S.pages[TX.i]; if (!p) return;
+    const w = 0.3, hF = w * p.w / sig.ar / p.h, st = $('#tx-stage');
+    let y = 0.7;   // taruh di bagian halaman yang sedang terlihat
+    if (st && TX.pageH) y = (st.scrollTop + st.clientHeight * 0.55 - 12) / TX.pageH - hF / 2;
+    let x = 0.56; y = Math.max(0, Math.min(1 - hF, y));
+    for (let n = 0; n < 12 && TX.ttd.some(t => Math.abs(t.x - x) < 0.02 && Math.abs(t.y - y) < 0.02); n++) { x = Math.min(1 - w, x + 0.03); y = Math.min(1 - hF, y + 0.035); }   // jangan menumpuk persis
+    TX.ttd.push({ sid: sig.id, data: sig.data, ar: sig.ar, w: w, x: x, y: y });
+    TX.sigAktif = TX.ttd.length - 1;
+    txRender();
+  }
+  function txDariTtd(sig) { SIG.dariTeks = false; show('text'); requestAnimationFrame(() => { txLayout(); if (sig) txTambahTtd(sig); }); }
   function txUbahGaya(fn) { if (TX.edit < 0 || !TX.st) return; fn(TX.st); txRender(); txPasangInput(); }
   Object.assign(ACT, {
     'page-text': () => { closeSheet(); bukaEditTeks(S.menuPage); },
@@ -2847,15 +2880,20 @@
     'tx-bold': () => txUbahGaya(s => { s.bold = !s.bold; }),
     'tx-color': el => txUbahGaya(s => { s.color = el.dataset.color; }),
     'tx-back': () => { txTutup(); show('save'); renderPages(); },
+    'tx-ttd-menu': () => { if ($('#tx-ttd-pop').classList.contains('hidden')) txPopBuka(); else txPopTutup(); },
+    'tx-ttd-pick': el => { const sig = ttdList().find(t => t.id === el.dataset.id); txPopTutup(); if (sig) txTambahTtd(sig); },
+    'tx-ttd-baru': () => { txPopTutup(); if (TX.edit >= 0) txSelesaiKetik(true); SIG.dariTeks = true; S.signPage = TX.i; SIG.active = -1; openSignPad('add'); },
+    'tx-ttd-del': el => { TX.ttd.splice(+el.dataset.i, 1); TX.sigAktif = -1; txRender(); },
     'tx-done': () => {
       txSelesaiKetik(true);
       const p = S.pages[TX.i];
       if (p) {
         p.teks = TX.items.filter(t => t.type === 'cover' || String(t.text || '').trim());
         if (!p.teks.length) delete p.teks;
+        if (TX.ttd.length) p.ttd = TX.ttd; else delete p.ttd;   // v3.9f
         S.lastPdf = null;
       }
-      txTutup(); show('save'); renderPages();
+      txTutup(); show('save'); renderPages(); renderSignCard();
       if (p && p.teks) toast('Perubahan teks disimpan di halaman ' + (TX.i + 1) + '.');
     }
   });
@@ -2880,11 +2918,36 @@
     if (S.screen !== 'text' || !e.target.closest) return;
     const pg = e.target.closest('#tx-page'); if (!pg || e.target.id === 'tx-edit') return;
     e.preventDefault();
+    const sg = e.target.closest('.tx-sig');   // v3.9f
+    if (sg) {
+      if (TX.edit >= 0) txSelesaiKetik(true);
+      if (e.target.closest('.tx-sig-x')) return;
+      const i = +sg.dataset.si, t = TX.ttd[i]; if (!t) return;
+      TX.sigAktif = i; $$('#tx-layer .tx-sig').forEach(b => b.classList.toggle('on', b === sg));
+      TX.drag = { i: i, box: sg, res: !!e.target.closest('.tx-sig-res'), sx: e.clientX, sy: e.clientY, x: t.x, y: t.y, w: t.w };
+      return;
+    }
+    if (TX.sigAktif >= 0) { TX.sigAktif = -1; $$('#tx-layer .tx-sig').forEach(b => b.classList.remove('on')); }
     const ln = e.target.closest('[data-k]');
     if (TX.edit >= 0) txSelesaiKetik(true);
     if (ln) { const r = pg.getBoundingClientRect(); txMulai(+ln.dataset.k, e.clientX - r.left); }
   });
-  window.addEventListener('resize', () => { if (S.screen === 'text') txLayout(); });
+  window.addEventListener('resize', () => { if (S.screen === 'text') { txLayout(); txPopTutup(); } });
+  document.addEventListener('pointermove', e => {
+    const d = TX.drag; if (!d) return;
+    const p = S.pages[TX.i], t = TX.ttd[d.i]; if (!p || !t) return;
+    const dx = (e.clientX - d.sx) / TX.pageW, dy = (e.clientY - d.sy) / TX.pageH;
+    if (d.res) t.w = Math.max(0.06, Math.min(1 - t.x, d.w + dx));
+    else { const h0 = t.w * p.w / t.ar / p.h; t.x = Math.max(0, Math.min(1 - t.w, d.x + dx)); t.y = Math.max(0, Math.min(1 - h0, d.y + dy)); }
+    const hF = t.w * p.w / t.ar / p.h; if (t.y + hF > 1) t.y = Math.max(0, 1 - hF);
+    Object.assign(d.box.style, { left: t.x * 100 + '%', top: t.y * 100 + '%', width: t.w * 100 + '%', height: hF * 100 + '%' });
+  });
+  document.addEventListener('pointerup', () => { TX.drag = null; });
+  document.addEventListener('click', e => {   // tutup pilihan tanda tangan bila klik di luar; tandai alur foto dari Edit Teks
+    if (S.screen !== 'text') return;
+    if (e.target.closest && e.target.closest('#tx-ttd-foto')) { if (TX.edit >= 0) txSelesaiKetik(true); SIG.dariTeks = true; SCAN.home = false; S.signPage = TX.i; SIG.active = -1; setTimeout(txPopTutup, 0); return; }
+    if (e.target.closest && !e.target.closest('#tx-ttd-pop') && !e.target.closest('#tx-ttd-btn')) txPopTutup();
+  }, true);
 
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-act]');
