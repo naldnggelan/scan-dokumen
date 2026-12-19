@@ -17,7 +17,7 @@
   const MAX_KTP = 1600;          // lebar hasil luruskan KTP/kartu
   const KTP_RATIO = 85.6 / 54;
   const PAPER = { A4: [210, 297], F4: [215, 330], Letter: [215.9, 279.4] };
-  const QUALITY = { standar: { max: 1600, q: 0.7 }, tinggi: { max: 2400, q: 0.86 } };
+  const QUALITY = { standar: { max: 2200, q: 0.82 }, tinggi: { max: 3000, q: 0.9 } };   // v3.9h: lebih tajam saat dibuka besar (dulu 1600/0.7 & 2400/0.86)
   const FILTERS = [
     { id: 'asli', label: 'Asli' },
     { id: 'ajaib', label: 'Ajaib' },
@@ -1791,7 +1791,7 @@
   const PDFJS_URL = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js';
   const PDFJS_WORKER = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
   const PDFLIB_URL = 'https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js';
-  const MAX_IMPORT = 2000;      // sisi terpanjang halaman hasil impor (px)
+  const MAX_IMPORT = 3000;      // sisi terpanjang halaman hasil impor (px) — v3.9h: dulu 2000
   async function importPdf(file) {
     if (!file) return;
     if (file.size > 60 * 1024 * 1024) { toast('PDF terlalu besar (maks 60 MB).', true); return; }
