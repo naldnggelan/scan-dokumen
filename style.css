@@ -578,6 +578,9 @@ html, body { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; text-siz
   .sheet { max-width: 520px; bottom: auto; top: 50%; transform: translate(-50%, -50%); border-radius: 20px; }
   /* v3.7b–d: di laptop tombol Scan Baru, menu Scan, KTP & Scan TTD disembunyikan */
   #scr-home .dsk-scan, #scr-home .menu-grid .menu-item[data-act="scan-new"], #scr-home .menu-grid .menu-item[data-act="scan-ktp"], #scr-home .menu-grid .menu-item[data-act="sigscan-home"] { display: none; }
+  /* v3.8b: kolom AKSI di tabel laptop dihapus (sudah ada panel Pratinjau) */
+  .dsk-row { grid-template-columns: minmax(0, 1fr) 100px 80px 84px 150px 124px; }
+  .dsk-row > :nth-child(7) { display: none; }
 }
 
 /* ============================================================
