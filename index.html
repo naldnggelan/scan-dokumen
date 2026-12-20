@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=318">
+<link rel="stylesheet" href="style.css?v=319">
 </head>
 <body>
 
@@ -55,6 +55,8 @@
     <ul class="lg-pts"><li><span>✓</span>Scan otomatis dengan deteksi tepi</li><li><span>✓</span>Simpan langsung ke Google Drive Anda</li><li><span>✓</span>Mode KTP, tanda tangan &amp; edit teks</li></ul>
     <div class="ld-foot">© Scan Dokumen • Created Apps by.nnggelan •</div>
   </div>
+  <!-- v3.19: pembungkus kartu login laptop (di HP tidak berpengaruh: display:contents) -->
+  <div class="lg-kartu">
   <div class="login-hero">
     <div class="logo-box"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="#0B3B6F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 9h8M8 12h8M8 15h5"/></svg><i class="lg-scan" aria-hidden="true"></i></div>
     <h1 class="app-title">Scan Dokumen</h1>
@@ -86,6 +88,7 @@
       <span class="install-go">Pasang</span>
     </button>
     <div class="login-feats"><div><span class="lf-ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M8 9h8M8 12h8M8 15h5"/></svg></span>Scan<br>Otomatis</div><div><span class="lf-ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 18a4 4 0 0 0 0-8 6 6 0 0 0-11.6 1.6A3.5 3.5 0 0 0 6 18z"/></svg></span>Simpan<br>ke Drive</div><div><span class="lf-ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 10h6M6 14h4"/><circle cx="17" cy="12" r="2"/></svg></span>Mode<br>KTP</div></div>
+  </div>
   </div>
   <footer class="app-footer">© Scan Dokumen • Created Apps by.nnggelan •</footer>
 </section>
@@ -715,6 +718,6 @@
 <script src="config.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="app.js?v=318"></script>
+<script src="app.js?v=319"></script>
 </body>
 </html>
