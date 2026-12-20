@@ -2467,6 +2467,7 @@
   const PV = { pdf: null, blob: null, nama: '', mode: 'doc', zoom: 1, obs: null, seq: 0, raf: 0 };
   const PV_ZOOM = [1, 1.5, 2, 3, 4];
   function pvTutup() {
+    document.body.classList.remove('pv-popup');   // v3.10e
     PV.seq++;
     if (PV.obs) { PV.obs.disconnect(); PV.obs = null; }
     if (PV.pdf) { try { PV.pdf.destroy(); } catch (e) { /* abaikan */ } PV.pdf = null; }
@@ -2518,6 +2519,8 @@
     $('#pv-drive').classList.toggle('hidden', !(mode === 'doc' && S.menuDoc && S.menuDoc.lokasi === 'drive'));
     $('#pv-count').textContent = '';
     show('preview');
+    if (PV.popup && isLaptop()) { document.body.classList.add('pv-popup'); $('#scr-home').classList.add('active'); }   // v3.10e: beranda tetap tampil di belakang
+    PV.popup = false;
     $('#pv-scroll').scrollTop = 0; $('#pv-scroll').scrollLeft = 0;
     pvSetZoom(1);
     busy('Membuka pratinjau…');
@@ -2688,6 +2691,7 @@
     'dsk-more': el => { const r = el.closest('[data-id]'); if (r) ACT['doc-menu'](r); },
     'dsk-pv-edit': () => { if (S.menuDoc) ACT['doc-edit'](); },
     'dsk-pv-big': () => { if (S.menuDoc) ACT['doc-preview'](); },
+    'dsk-pv-pop': () => { if (!S.menuDoc || DSK.sel !== S.menuDoc.id || !isLaptop()) return; PV.popup = true; ACT['doc-preview'](); },   // v3.10e: pratinjau sebagai pop up
     'dsk-pv-down': () => { if (S.menuDoc) ACT['doc-open'](); },
     'dsk-pv-share': () => { if (S.menuDoc) ACT['doc-share'](); },
     'dsk-pv-del': () => { if (S.menuDoc && DSK.sel === S.menuDoc.id) ACT['doc-delete'](); }   // v3.9e: hapus dari panel pratinjau
@@ -3512,6 +3516,7 @@
   document.addEventListener('keydown', e => {
     if (e.key === 'Enter' && e.target.id === 'rename-input') ACT['doc-rename-save']();
     if (e.key === 'Escape' && !$('#sheet').classList.contains('hidden')) closeSheet();
+    else if (e.key === 'Escape' && S.screen === 'preview' && document.body.classList.contains('pv-popup')) ACT['pv-back']();   // v3.10e
   });
   window.addEventListener('resize', () => { if (S.screen === 'crop') layoutCrop(); });
 

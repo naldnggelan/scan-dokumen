@@ -782,3 +782,15 @@ html, body { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; text-siz
 .ed-btn-lap { background: #FEF3C7; border: 1.5px solid var(--gold); color: var(--navy); font-weight: 700; }
 .ed-btn-buang { background: var(--bg2); border: 1.5px solid #FECACA; color: var(--danger); font-weight: 700; }
 .ed-file-lama { margin: 10px 0 0; }
+
+/* v3.10e · PRATINJAU SEBAGAI POP UP (laptop) */
+.pv-latar { display: none; }
+@media (min-width: 1024px) {
+  #dsk-pv-box[data-act] { cursor: zoom-in; }
+  #dsk-pv-box[data-act]:hover { outline: 2px solid var(--gold); outline-offset: 2px; }
+  body.pv-popup .pv-latar { display: block; position: fixed; inset: 0; z-index: 30; background: rgba(15, 23, 42, 0.6); cursor: zoom-out; animation: pv-muncul 0.15s ease-out; }
+  body.pv-popup #scr-preview.screen { position: fixed; z-index: 31; top: 4vh; left: 50%; transform: translateX(-50%); width: min(980px, 92vw); max-width: none; height: 92vh; min-height: 0; margin: 0; border-radius: 18px; overflow: hidden; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45); animation: pv-muncul 0.18s ease-out; }
+  body.pv-popup #scr-preview .pv-top { padding-top: 14px; }
+  body.pv-popup #scr-preview .pv-bar { padding-bottom: 12px; }
+}
+@keyframes pv-muncul { from { opacity: 0; } to { opacity: 1; } }

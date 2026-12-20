@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=310d">
+<link rel="stylesheet" href="style.css?v=310e">
 </head>
 <body>
 
@@ -175,7 +175,7 @@
   </div>
   <aside id="dsk-preview" class="dsk-preview">
     <div class="dsk-label">PRATINJAU</div>
-    <div class="dsk-pv-box" id="dsk-pv-box"><span class="dsk-pv-empty">Klik dokumen di tabel untuk melihat pratinjau</span></div>
+    <div class="dsk-pv-box" id="dsk-pv-box" data-act="dsk-pv-pop" title="Klik untuk melihat pratinjau"><span class="dsk-pv-empty">Klik dokumen di tabel untuk melihat pratinjau</span></div>
     <b id="dsk-pv-name" class="dsk-pv-name"></b>
     <div id="dsk-pv-info" class="muted small"></div>
     <div class="dsk-pv-btns hidden" id="dsk-pv-btns">
@@ -494,6 +494,7 @@
 </section>
 
 <!-- ================= v3.5 · PRATINJAU PDF ================= -->
+<div id="pv-latar" class="pv-latar" data-act="pv-back" aria-hidden="true"></div>
 <section id="scr-preview" class="screen pv-screen">
   <div class="pv-top">
     <button class="icon-btn" data-act="pv-back" aria-label="Kembali"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
@@ -664,6 +665,6 @@
 <script src="config.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="app.js?v=310d"></script>
+<script src="app.js?v=310e"></script>
 </body>
 </html>
