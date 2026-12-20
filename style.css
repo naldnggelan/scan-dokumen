@@ -1046,3 +1046,73 @@ html, body { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; text-siz
   .user-actions .adm-hapus { display: inline-flex !important; align-items: center; gap: 6px; margin-left: auto; }
   .user-actions .adm-hapus:hover { background: #DC2626; border-color: #DC2626; color: #FFFFFF; }
 }
+
+/* ============================================================
+   v3.17 · KELOLA PENGGUNA LAPTOP — daftar + panel detail (HP tidak berubah)
+   ============================================================ */
+.adm-side, .adm-head, .adm-body { display: none; }
+@media (min-width: 1024px) {
+  #scr-admin.screen { max-width: none; margin: 0; padding: 24px 30px 12px 114px !important; box-sizing: border-box; background: #F1F5F9; }
+  #scr-admin.screen.active { display: flex; flex-direction: column; min-height: 100dvh; }
+  #scr-admin > .top-bar, #scr-admin > #user-chips, #scr-admin > #user-list { display: none !important; }
+  #scr-admin .adm-side { display: flex; flex-direction: column; align-items: center; gap: 6px; position: fixed; left: 0; top: 0; bottom: 0; width: 84px; padding: 18px 0; box-sizing: border-box; background: var(--navy); z-index: 5; }
+  .adm-logo { width: 44px; height: 44px; border-radius: 13px; background: var(--gold); color: var(--navy); display: flex; align-items: center; justify-content: center; margin-bottom: 16px; }
+  .adm-nav { width: 56px; min-height: 56px; border-radius: 14px; border: 0; background: transparent; color: #BFD3EA; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font: inherit; font-size: 9.5px; line-height: 1.15; text-align: center; cursor: pointer; padding: 6px 2px; box-sizing: border-box; }
+  .adm-nav:hover { background: rgba(255, 255, 255, 0.08); }
+  .adm-nav.on { background: var(--gold); color: var(--navy); font-weight: 700; cursor: default; }
+  #scr-admin .adm-head { display: flex; align-items: center; gap: 14px; }
+  .adm-judul { flex: 1; display: flex; flex-direction: column; }
+  .adm-judul b { font-size: 24px; font-weight: 800; color: var(--text); }
+  .adm-judul span { font-size: 13px; color: var(--muted); margin-top: 2px; }
+  .adm-cari { display: flex; align-items: center; gap: 8px; width: 300px; height: 42px; padding: 0 14px; box-sizing: border-box; background: #FFF; border: 1px solid #E2E8F0; border-radius: 21px; color: #94A3B8; }
+  .adm-cari input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: 13.5px; color: var(--text); }
+  .adm-cari:focus-within { border-color: var(--navy); }
+  .adm-ref { width: 42px; height: 42px; border-radius: 21px; border: 1px solid #E2E8F0; background: #FFF; color: var(--navy); display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  #scr-admin .adm-body { display: flex; gap: 18px; margin-top: 20px; align-items: flex-start; }
+  .adm-kiri { width: 400px; flex-shrink: 0; background: #FFF; border: 1px solid #E2E8F0; border-radius: 16px; padding: 14px; box-sizing: border-box; position: sticky; top: 24px; max-height: calc(100dvh - 140px); display: flex; flex-direction: column; }
+  .adm-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .adm-chips button { display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px; border-radius: 20px; border: 1px solid #E2E8F0; background: #FFF; color: #334155; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+  .adm-chips button b { font-size: 11px; opacity: 0.75; }
+  .adm-chips button[aria-pressed="true"] { background: var(--navy); border-color: var(--navy); color: #FFF; }
+  .adm-list { overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+  .adm-row { display: flex; align-items: center; gap: 12px; padding: 11px 12px; border-radius: 12px; border: 0; background: transparent; text-align: left; font: inherit; color: var(--text); cursor: pointer; width: 100%; }
+  .adm-row:hover { background: #F8FAFC; }
+  .adm-row.on { background: #EEF4FB; box-shadow: inset 3px 0 0 var(--navy); }
+  .adm-rt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .adm-rt b { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .adm-rt > span:not(.adm-ol) { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .adm-ol { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: #94A3B8; margin-top: 1px; }
+  .adm-ol.on { color: #16A34A; font-weight: 600; }
+  .adm-av { position: relative; width: 40px; height: 40px; border-radius: 50%; background: linear-gradient(145deg, #155E9C, #0B3B6F); color: #FFF; display: flex; align-items: center; justify-content: center; flex-shrink: 0; overflow: hidden; font-size: 13px; font-weight: 800; }
+  .adm-av img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .adm-av.besar { width: 84px; height: 84px; font-size: 28px; }
+  .adm-tag { display: inline-flex; padding: 2px 9px; border-radius: 20px; background: #F1F5F9; color: #475569; font-size: 11px; font-weight: 700; white-space: nowrap; }
+  .adm-tag.ok { background: #DCFCE7; color: #15803D; } .adm-tag.wait { background: #FEF3C7; color: #B45309; } .adm-tag.bad { background: #FEE2E2; color: #B91C1C; } .adm-tag.adm { background: #DBEAFE; color: #1D4ED8; }
+  .adm-kanan { flex: 1; min-width: 0; background: #FFF; border: 1px solid #E2E8F0; border-radius: 16px; padding: 26px; box-sizing: border-box; }
+  .adm-kosong { padding: 30px 12px; text-align: center; color: var(--muted); font-size: 13px; }
+  .adm-prof { display: flex; align-items: center; gap: 18px; }
+  .adm-nm { display: block; font-size: 22px; font-weight: 800; }
+  .adm-em { display: flex; align-items: center; gap: 6px; font-size: 13.5px; color: var(--muted); margin-top: 3px; }
+  .adm-tg { display: flex; gap: 6px; margin-top: 8px; }
+  .adm-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 24px; }
+  .adm-kt { background: #F8FAFC; border-radius: 12px; padding: 14px; display: flex; flex-direction: column; min-width: 0; }
+  .adm-kt > span { font-size: 11.5px; color: var(--muted); }
+  .adm-kt b { display: flex; align-items: center; gap: 7px; font-size: 15px; font-weight: 700; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+  .adm-kt b svg { color: var(--navy); flex-shrink: 0; }
+  .adm-kt small { font-size: 11.5px; color: #94A3B8; margin-top: 2px; }
+  .adm-na { font-weight: 600; color: #94A3B8; font-size: 13.5px; }
+  .adm-dot { width: 9px; height: 9px; border-radius: 5px; background: #16A34A; box-shadow: 0 0 0 3px #DCFCE7; flex-shrink: 0; }
+  .adm-lbl { font-size: 12px; font-weight: 700; color: var(--muted); letter-spacing: 0.05em; margin-top: 26px; }
+  .adm-acts { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+  .adm-act { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border: 1px solid #E2E8F0; border-radius: 12px; background: #FFF; text-align: left; font: inherit; color: var(--text); cursor: pointer; }
+  .adm-act:hover { border-color: var(--navy); background: #F8FAFC; }
+  .adm-act > svg { color: #94A3B8; }
+  .adm-ai { width: 38px; height: 38px; border-radius: 10px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .adm-at { flex: 1; display: flex; flex-direction: column; }
+  .adm-at b { font-size: 14px; } .adm-at small { font-size: 12px; color: var(--muted); }
+  .adm-act.hijau .adm-ai { background: #DCFCE7; color: #15803D; } .adm-act.biru .adm-ai { background: #DBEAFE; color: #1D4ED8; } .adm-act.emas .adm-ai { background: #FEF3C7; color: #B45309; } .adm-act.merah .adm-ai { background: #FEE2E2; color: #DC2626; }
+  .adm-act.hapus { border-color: #FECACA; } .adm-act.hapus b { color: #DC2626; } .adm-act.hapus:hover { border-color: #DC2626; background: #FFF5F5; }
+  .adm-self { padding: 14px 16px; border-radius: 12px; background: #F8FAFC; color: var(--muted); font-size: 13px; }
+  #scr-admin > .app-footer { border-top: 0; }
+}
+@media (min-width: 1024px) { .adm-av i { font-style: normal; } }

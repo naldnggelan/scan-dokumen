@@ -164,7 +164,7 @@
       const r = await fetch(CFG.GAS_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: action, token: S.token, data: data || {} })
+        body: JSON.stringify({ action: action, token: S.token, data: (action === 'app.boot' || action === 'auth.google') ? Object.assign({ perangkat: perangkatInfo() }, data || {}) : (data || {}) })   // v3.17
       });
       res = await r.json();
     } catch (e) {
@@ -1441,6 +1441,7 @@
     $$('#user-chips button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.filter === S.userFilter)));
     const f = S.userFilter;
     const list = S.users.filter(u => f === 'semua' || (f === 'lain' ? (u.status === 'ditolak' || u.status === 'nonaktif') : u.status === f));
+    admRender();   // v3.17: tampilan laptop
     if (!list.length) { $('#user-list').innerHTML = '<div class="empty">' + (f === 'menunggu' ? 'Tidak ada pendaftar yang menunggu.' : 'Tidak ada pengguna.') + '</div>'; return; }
     const tagCls = { aktif: '', menunggu: 'warn', ditolak: 'bad', nonaktif: 'bad' };
     $('#user-list').innerHTML = list.map(u => {
@@ -1459,6 +1460,92 @@
         '<div class="user-actions">' + acts + '</div></div>';
     }).join('');
   }
+
+  // ---------- v3.17 · KELOLA PENGGUNA LAPTOP: daftar + panel detail, terakhir online & perangkat ----------
+  S.admQ = ''; S.admSel = '';
+  function perangkatInfo() {
+    const ua = navigator.userAgent || '';
+    let os = 'Lainnya', jenis = 'Laptop';
+    if (/Android/i.test(ua)) { os = 'Android'; jenis = /Mobile/i.test(ua) ? 'HP' : 'Tablet'; }
+    else if (/iPhone/i.test(ua)) { os = 'iPhone'; jenis = 'HP'; }
+    else if (/iPad/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1)) { os = 'iPad'; jenis = 'Tablet'; }
+    else if (/Windows/i.test(ua)) os = 'Windows';
+    else if (/CrOS/i.test(ua)) os = 'Chromebook';
+    else if (/Mac OS X/i.test(ua)) os = 'Mac';
+    else if (/Linux/i.test(ua)) os = 'Linux';
+    const br = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /SamsungBrowser/.test(ua) ? 'Samsung Internet' : /Firefox|FxiOS/.test(ua) ? 'Firefox' : /CriOS|Chrome/.test(ua) ? 'Chrome' : /Safari/.test(ua) ? 'Safari' : 'Browser';
+    let app = false; try { app = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; } catch (e) { /* abaikan */ }
+    return [jenis, os, br, app ? 'app' : 'web'].join(';');
+  }
+  function perangkatTeks(p) {
+    if (!p) return null;
+    const a = String(p).split(';'), jenis = a[0] || '', os = a[1] || '';
+    return { hp: jenis === 'HP' || jenis === 'Tablet', judul: (jenis === 'Laptop' ? 'Laptop ' : jenis + ' ') + os, sub: (a[2] || '') + (a[3] === 'app' ? ' · aplikasi terpasang' : ' · lewat browser') };
+  }
+  function lalu(iso) {
+    const t = Date.parse(iso || ''); if (!t) return '';
+    const m = Math.round((Date.now() - t) / 60000);
+    if (m < 2) return 'Baru saja'; if (m < 60) return m + ' menit lalu';
+    const j = Math.round(m / 60); if (j < 24) return j + ' jam lalu';
+    const h = Math.round(j / 24); return h === 1 ? 'Kemarin' : h < 30 ? h + ' hari lalu' : fmtDate(iso);
+  }
+  const ADM_IC = {
+    hp: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>',
+    lap: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/></svg>',
+    mail: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>',
+    chev: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>'
+  };
+  const ADM_ST = { aktif: ['ok', 'Aktif'], menunggu: ['wait', 'Menunggu'], ditolak: ['bad', 'Ditolak'], nonaktif: ['bad', 'Nonaktif'] };
+  function admTag(s) { const t = ADM_ST[s] || ['', s]; return '<span class="adm-tag ' + t[0] + '">' + esc(t[1]) + '</span>'; }
+  function admAv(u, cls) {
+    const ini = String(u.nama || u.email || '?').split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('');
+    return '<span class="adm-av ' + (cls || '') + '">' + (u.foto ? '<img src="' + esc(u.foto) + '" alt="" referrerpolicy="no-referrer" onerror="this.remove()">' : '') + '<i>' + esc(ini) + '</i></span>';
+  }
+  function admOnline(u) {
+    const t = Date.parse(u.aktif_terakhir || '') || 0, d = perangkatTeks(u.perangkat);
+    if (!t) return '<span class="adm-ol">' + (u.status === 'menunggu' ? 'Belum pernah masuk' : 'Belum ada data') + '</span>';
+    const baru = Date.now() - t < 15 * 60000;
+    return '<span class="adm-ol' + (baru ? ' on' : '') + '">' + (baru ? '● ' : '') + esc(lalu(u.aktif_terakhir)) + (d ? ' · ' + (d.hp ? ADM_IC.hp : ADM_IC.lap) : '') + '</span>';
+  }
+  function admRender() {
+    const box = $('#adm-list'); if (!box) return;
+    const n = f => S.users.filter(u => f === 'semua' || (f === 'lain' ? (u.status === 'ditolak' || u.status === 'nonaktif') : u.status === f)).length;
+    $('#adm-chips').innerHTML = [['semua', 'Semua'], ['menunggu', 'Menunggu'], ['aktif', 'Aktif'], ['lain', 'Ditolak/Nonaktif']].map(c => '<button data-act="adm-filter" data-filter="' + c[0] + '" aria-pressed="' + (S.userFilter === c[0]) + '">' + c[1] + ' <b>' + n(c[0]) + '</b></button>').join('');
+    const q = S.admQ.trim().toLowerCase(), f = S.userFilter;
+    const list = S.users.filter(u => (f === 'semua' || (f === 'lain' ? (u.status === 'ditolak' || u.status === 'nonaktif') : u.status === f)) && (!q || (String(u.nama) + ' ' + u.email).toLowerCase().indexOf(q) !== -1));
+    if (!list.some(u => u.email === S.admSel)) S.admSel = list.length ? list[0].email : '';
+    box.innerHTML = list.length ? list.map(u => '<button class="adm-row' + (u.email === S.admSel ? ' on' : '') + '" data-act="adm-pilih" data-email="' + esc(u.email) + '">' + admAv(u) +
+      '<span class="adm-rt"><b>' + esc(u.nama || u.email) + '</b><span>' + esc(u.email) + '</span>' + admOnline(u) + '</span>' + admTag(u.status) + '</button>').join('')
+      : '<div class="adm-kosong">' + (q ? 'Tidak ada yang cocok dengan "' + esc(S.admQ) + '".' : f === 'menunggu' ? 'Tidak ada pendaftar yang menunggu.' : 'Tidak ada pengguna.') + '</div>';
+    admDetail();
+  }
+  function admDetail() {
+    const el = $('#adm-det'), u = S.users.find(x => x.email === S.admSel);
+    if (!u) { el.innerHTML = '<div class="adm-kosong">Pilih pengguna di sebelah kiri.</div>'; return; }
+    const self = S.me && u.email === S.me.email, d = perangkatTeks(u.perangkat), e = ' data-email="' + esc(u.email) + '"';
+    const t = Date.parse(u.aktif_terakhir || '') || 0, baru = t && Date.now() - t < 15 * 60000;
+    const kotak = (a, b, c) => '<div class="adm-kt"><span>' + a + '</span><b>' + b + '</b>' + (c ? '<small>' + c + '</small>' : '') + '</div>';
+    const tindak = (act, ikon, warna, judul, ket, extra) => '<button class="adm-act ' + warna + '" data-act="' + act + '"' + e + (extra || '') + '><span class="adm-ai">' + ikon + '</span><span class="adm-at"><b>' + judul + '</b><small>' + ket + '</small></span>' + ADM_IC.chev + '</button>';
+    const IC = p => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + p + '</svg>';
+    let acts = '';
+    if (self) acts = '<div class="adm-self">Ini akun Anda. Peran dan status akun sendiri tidak bisa diubah dari sini.</div>';
+    else {
+      if (u.status === 'menunggu') acts += tindak('user-status', IC('<path d="M20 6L9 17l-5-5"/>'), 'hijau', 'Setujui pendaftaran', 'Pengguna bisa langsung masuk & memakai aplikasi', ' data-status="aktif"') + tindak('user-confirm', IC('<path d="M18 6L6 18M6 6l12 12"/>'), 'merah', 'Tolak pendaftaran', 'Pengguna mendapat email bahwa pendaftarannya tidak disetujui', ' data-status="ditolak"');
+      else if (u.status === 'aktif') acts += tindak('user-role', IC('<path d="M12 2l8 4v6c0 5-3.5 9-8 10-4.5-1-8-5-8-10V6z"/>'), 'biru', u.peran === 'admin' ? 'Jadikan pengguna biasa' : 'Jadikan admin', u.peran === 'admin' ? 'Tidak bisa lagi mengelola pengguna lain' : 'Bisa menyetujui & mengelola pengguna lain', ' data-peran="' + (u.peran === 'admin' ? 'user' : 'admin') + '"') + tindak('user-confirm', IC('<circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/>'), 'emas', 'Nonaktifkan', 'Tidak bisa masuk sampai diaktifkan lagi; dokumen tetap ada', ' data-status="nonaktif"');
+      else acts += tindak('user-status', IC('<circle cx="12" cy="12" r="9"/><path d="M10 8l6 4-6 4z"/>'), 'hijau', 'Aktifkan kembali', 'Pengguna bisa masuk lagi seperti biasa', ' data-status="aktif"');
+      acts += tindak('user-hapus', IC('<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>'), 'merah hapus', 'Hapus pengguna', 'Akun dihapus permanen; daftar dokumen tetap tersimpan');
+    }
+    el.innerHTML = '<div class="adm-prof">' + admAv(u, 'besar') + '<div><b class="adm-nm">' + esc(u.nama || u.email) + '</b><div class="adm-em">' + ADM_IC.mail + esc(u.email) + '</div><div class="adm-tg">' + admTag(u.status) + (u.peran === 'admin' ? '<span class="adm-tag adm">Admin</span>' : '<span class="adm-tag">Pengguna</span>') + '</div></div></div>' +
+      '<div class="adm-grid">' +
+        kotak('Terakhir online', t ? (baru ? '<i class="adm-dot"></i>' : '') + esc(lalu(u.aktif_terakhir)) : '<span class="adm-na">Belum ada data</span>', t ? esc(fmtDate(u.aktif_terakhir)) : '') +
+        kotak('Perangkat terakhir', d ? (d.hp ? ADM_IC.hp : ADM_IC.lap).replace(/13/g, '17') + esc(d.judul) : '<span class="adm-na">Belum ada data</span>', d ? esc(d.sub) : '') +
+        kotak('Dokumen', (u.jumlahDokumen || 0) + ' dokumen', u.dok_terakhir ? 'Terakhir ' + esc(fmtDate(u.dok_terakhir)) : '') +
+        kotak('Terdaftar', esc(fmtDate(u.tgl_daftar)), '') +
+        kotak(u.status === 'ditolak' ? 'Ditolak oleh' : u.status === 'nonaktif' ? 'Diubah oleh' : 'Disetujui oleh', u.diputuskan_oleh ? esc(u.diputuskan_oleh) : '–', u.tgl_diputuskan ? esc(fmtDate(u.tgl_diputuskan)) : '') +
+        kotak('Login terakhir', u.login_terakhir ? esc(fmtDate(u.login_terakhir)) : '–', '') +
+      '</div><div class="adm-lbl">TINDAKAN</div><div class="adm-acts">' + acts + '</div>';
+  }
+  document.addEventListener('input', e => { if (e.target.dataset && e.target.dataset.input === 'adm-q') { S.admQ = e.target.value; admRender(); } });
   async function setUserStatus(email, status) {
     busy('Menyimpan…');
     const r = await api('admin.setStatus', { email: email, status: status });
@@ -1485,7 +1572,7 @@
     'scan-more': () => { S.queue = []; openCamera(); },
     'reload-docs': () => loadDocs(),
     'open-save': () => { if (S.pages.length) openSave(); else toast('Belum ada halaman yang difoto.'); },
-    'open-admin': () => { show('admin'); loadUsers(); },
+    'open-admin': () => { show('admin'); if (isLaptop()) { S.admQ = ''; const q = $('#adm-q'); if (q) q.value = ''; } loadUsers(); },
     'admin-back': () => goHome(),
     'reload-users': () => loadUsers(true),
 
@@ -2807,6 +2894,11 @@
   });
   window.addEventListener('resize', () => { if (S.screen === 'home' && !isLaptop()) hpTab(HP_TAB); });
   new MutationObserver(() => { if (S.screen === 'home' && !isLaptop()) requestAnimationFrame(() => hpTab(HP_TAB)); }).observe(document.getElementById('scr-home'), { attributes: true, attributeFilter: ['class'] });
+  // v3.17 · aksi layar Kelola Pengguna laptop
+  Object.assign(ACT, {
+    'adm-filter': el => { S.userFilter = el.dataset.filter; renderUsers(); },
+    'adm-pilih': el => { S.admSel = el.dataset.email; $$('#adm-list .adm-row').forEach(r => r.classList.toggle('on', r.dataset.email === S.admSel)); admDetail(); }
+  });
   function dskDoc(el) { const r = el.closest('[data-id]'); return r ? S.docs.find(x => x.id === r.dataset.id) : null; }
   Object.assign(ACT, {
     'dsk-pick': el => { const d = dskDoc(el); if (!d) return; if (!isLaptop()) { ACT['doc-menu'](el.closest('[data-id]')); return; } dskTampil(d); },   // v3.14: di HP buka menu dokumen
