@@ -794,3 +794,11 @@ html, body { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; text-siz
   body.pv-popup #scr-preview .pv-bar { padding-bottom: 12px; }
 }
 @keyframes pv-muncul { from { opacity: 0; } to { opacity: 1; } }
+
+/* v3.10f · tombol panel pratinjau laptop: ikon saja, satu baris */
+@media (min-width: 1024px) {
+  .dsk-pv-btns { grid-template-columns: repeat(4, 1fr) !important; }
+  .dsk-pv-btns .btn { height: 44px !important; padding: 0 !important; }
+  .dsk-pv-btns .btn svg { width: 20px; height: 20px; }
+  .dsk-pv-btns .dsk-pv-del { grid-column: auto !important; }
+}
