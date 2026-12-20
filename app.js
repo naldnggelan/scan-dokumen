@@ -1451,6 +1451,7 @@
       else if (u.status === 'menunggu') acts = '<button class="btn btn-primary btn-sm" data-act="user-status" data-status="aktif"' + e + '>Setujui</button><button class="btn btn-danger btn-sm" data-act="user-confirm" data-status="ditolak"' + e + '>Tolak</button>';
       else if (u.status === 'aktif') acts = '<button class="btn btn-ghost btn-sm" data-act="user-role" data-peran="' + (u.peran === 'admin' ? 'user' : 'admin') + '"' + e + '>' + (u.peran === 'admin' ? 'Jadikan pengguna biasa' : 'Jadikan admin') + '</button><button class="btn btn-danger btn-sm" data-act="user-confirm" data-status="nonaktif"' + e + '>Nonaktifkan</button>';
       else acts = '<button class="btn btn-primary btn-sm" data-act="user-status" data-status="aktif"' + e + '>Aktifkan</button>';
+      if (!self) acts += '<button class="btn btn-danger btn-sm adm-hapus" data-act="user-hapus"' + e + ' title="Hapus pengguna"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>Hapus</button>';   // v3.16: khusus laptop
       return '<div class="user-card"><div class="user-top">' +
         (u.foto ? '<img class="avatar" src="' + esc(u.foto) + '" alt="" referrerpolicy="no-referrer">' : '<span class="avatar"></span>') +
         '<div class="doc-meta"><div class="doc-name">' + esc(u.nama) + (u.peran === 'admin' ? '<span class="tag">ADMIN</span>' : '') + '<span class="tag ' + tagCls[u.status] + '">' + esc(u.status.toUpperCase()) + '</span></div>' +
@@ -1632,6 +1633,23 @@
         '<div class="row gap10"><button class="btn btn-ghost grow" data-act="sheet-close">Batal</button><button class="btn btn-danger grow" data-act="user-confirm-yes">' + (st === 'ditolak' ? 'Tolak' : 'Nonaktifkan') + '</button></div>');
     },
     'user-confirm-yes': () => { closeSheet(); setUserStatus(S.menuUser.email, S.menuUser.status); },
+    // v3.16 · HAPUS PENGGUNA (akun saja; dokumen tetap tersimpan)
+    'user-hapus': el => {
+      const u = S.users.find(x => x.email === el.dataset.email); if (!u) return;
+      S.menuUser = { email: u.email };
+      openSheet('Hapus pengguna?', '<p class="muted"><b>' + esc(u.nama || u.email) + '</b><br>' + esc(u.email) + '</p>' +
+        '<p class="muted small">Akun dihapus permanen dan langsung keluar dari aplikasi. ' + (u.jumlahDokumen ? 'Daftar ' + u.jumlahDokumen + ' dokumennya tetap tersimpan. ' : '') + 'Bila ia masuk lagi dengan Google, ia harus disetujui ulang.</p>' +
+        '<div class="row gap10"><button class="btn btn-ghost grow" data-act="sheet-close">Batal</button><button class="btn btn-danger grow" data-act="user-hapus-yes">Hapus permanen</button></div>');
+    },
+    'user-hapus-yes': async () => {
+      const email = S.menuUser && S.menuUser.email; if (!email) return;
+      closeSheet(); busy('Menghapus pengguna…');
+      const r = await api('admin.deleteUser', { email: email });
+      idle();
+      if (!r.success && /tidak dikenal/i.test(r.message || '')) { toast('Server belum diperbarui. Deploy ulang Apps Script dulu.', true); return; }
+      toast(r.message, !r.success);
+      if (r.success) { S.users = S.users.filter(x => x.email !== email); setAdminBadge(S.users.filter(x => x.status === 'menunggu').length); renderUsers(); }
+    },
     'user-role': async el => {
       busy('Menyimpan…');
       const r = await api('admin.setRole', { email: el.dataset.email, peran: el.dataset.peran });
