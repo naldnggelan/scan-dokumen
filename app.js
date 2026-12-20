@@ -235,6 +235,7 @@
     S.me = r.data.me;
     setMeUI();
     $('#btn-admin').classList.toggle('hidden', S.me.peran !== 'admin');
+    $('#hp-bell').classList.toggle('hidden', S.me.peran !== 'admin');   // v3.14
     setAdminBadge(r.data.menunggu || 0);
     if (r.data.docs) { S.docs = r.data.docs; renderDocs(); }
     return true;
@@ -291,6 +292,7 @@
     localStorage.setItem(LS_ME, JSON.stringify(S.me));
     setMeUI();
     $('#btn-admin').classList.toggle('hidden', S.me.peran !== 'admin');
+    $('#hp-bell').classList.toggle('hidden', S.me.peran !== 'admin');   // v3.14
     setAdminBadge(data.menunggu || 0);
     goHome();
     if (docs) { S.docs = docs; renderDocs(); } else loadDocs();
@@ -307,8 +309,13 @@
       foto.onerror = () => { foto.classList.add('hidden'); $('#me-initial').classList.remove('hidden'); };
       foto.src = S.me.foto;
     } else { foto.classList.add('hidden'); $('#me-initial').classList.remove('hidden'); }
+    // v3.14: header beranda HP
+    $('#hp-nama').textContent = nama; $('#hp-initial').textContent = ini;
+    const hf = $('#hp-foto');
+    if (S.me.foto) { hf.onload = () => { hf.classList.remove('hidden'); $('#hp-initial').classList.add('hidden'); }; hf.onerror = () => { hf.classList.add('hidden'); $('#hp-initial').classList.remove('hidden'); }; hf.src = S.me.foto; }
+    else { hf.classList.add('hidden'); $('#hp-initial').classList.remove('hidden'); }
   }
-  function setAdminBadge(n) { const b = $('#admin-badge'); b.textContent = n; b.classList.toggle('hidden', !n); }
+  function setAdminBadge(n) { const b = $('#admin-badge'); b.textContent = n; b.classList.toggle('hidden', !n); const d = $('#hp-bell-dot'); if (d) d.classList.toggle('hidden', !n); }
   function goHome() { S.edok = false; S.dariEdok = false; show('home'); updateDraftBanner(); }
   function updateDraftBanner() {
     $('#draft-banner').classList.toggle('hidden', !S.pages.length);
@@ -2709,7 +2716,7 @@
     const box = $('#dsk-cards'); if (!box) return;
     const now = new Date(), hal = S.docs.reduce((a, d) => a + (Number(d.halaman) || 0), 0);
     const bln = S.docs.filter(d => { const t = new Date(d.dibuat); return t.getFullYear() === now.getFullYear() && t.getMonth() === now.getMonth(); }).length;
-    $('#dsk-ring').textContent = S.docs.length + ' dokumen · ' + hal + ' halaman · ' + bln + ' bulan ini';
+    $('#dsk-ring').textContent = S.docs.length + ' dokumen · ' + hal + ' halaman · ' + bln + ' bulan ini'; $('#hp-ring').textContent = $('#dsk-ring').textContent;
     const ds = $('#dsk-search'); if (ds && document.activeElement !== ds && ds.value !== S.docQuery) ds.value = S.docQuery;
     if (!list.length) { box.innerHTML = '<div class="dsk-empty dc-kosong">' + (S.docs.length ? 'Tidak ada dokumen yang cocok.' : 'Belum ada dokumen. Mulai dari <b>Impor PDF</b> atau <b>Galeri</b>.') + '</div>'; return; }
     const th = thumbs();
@@ -2727,8 +2734,9 @@
   // Isi gambar kecil di latar: hanya dokumen Drive yang sudah ada di memori atau saat izin Drive masih aktif (tanpa jendela izin).
   let THUMB_JALAN = false;
   function dskIsiThumb(list) {
-    if (THUMB_JALAN || !isLaptop()) return;
-    const antre = list.filter(d => !thumbs()[d.id] && d.lokasi === 'drive' && (PDF_CACHE.has(d.driveId) || driveTokenValid())).slice(0, 12);
+    if (THUMB_JALAN) return;
+    const lap = isLaptop();   // v3.14: di HP hanya dari file yang sudah ada di memori (hemat kuota)
+    const antre = list.filter(d => !thumbs()[d.id] && d.lokasi === 'drive' && (PDF_CACHE.has(d.driveId) || (lap && driveTokenValid()))).slice(0, 12);
     if (!antre.length) return;
     THUMB_JALAN = true;
     const nanti = fn => window.requestIdleCallback ? window.requestIdleCallback(fn, { timeout: 2500 }) : setTimeout(fn, 800);
@@ -2738,7 +2746,7 @@
           if (thumbs()[d.id] || S.screen !== 'home') continue;
           let blob = PDF_CACHE.get(d.driveId);
           if (!blob) {
-            if (!driveTokenValid()) break;
+            if (!lap || !driveTokenValid()) continue;
             const r = await gfetch(DRIVE_API + '/' + encodeURIComponent(d.driveId) + '?alt=media').catch(() => null);
             if (!r || !r.ok) continue;
             blob = new Blob([await r.blob()], { type: 'application/pdf' }); simpanCache(d.driveId, blob);
@@ -2755,9 +2763,35 @@
       finally { THUMB_JALAN = false; }
     });
   }
+
+  // ---------- v3.14 · PANEL BAWAH & AKUN — BERANDA HP ----------
+  let HP_TAB = 'home';
+  function hpTab(t) {
+    HP_TAB = t;
+    $$('#scr-home .hp-tab').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+    const on = document.querySelector('#scr-home .hp-tab.on'), ind = document.querySelector('#scr-home .hp-ind');
+    if (on && ind) ind.style.left = (on.offsetLeft + on.offsetWidth / 2 - 3) + 'px';
+  }
+  function hpSesaat(t) { const lama = HP_TAB; hpTab(t); setTimeout(() => { if (HP_TAB === t) hpTab(lama); }, 700); }
+  Object.assign(ACT, {
+    'hp-tab': el => {
+      const t = el.dataset.t;
+      if (t === 'home') { hpTab('home'); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+      else if (t === 'docs') { hpTab('docs'); const c = $('#folder-chips'); if (c) window.scrollTo({ top: c.getBoundingClientRect().top + window.scrollY - 16, behavior: 'smooth' }); }
+      else if (t === 'galeri') { hpSesaat('galeri'); const inp = document.querySelector('#scr-home .menu-grid input[data-change="gallery"]'); if (inp) inp.click(); }
+      else if (t === 'akun') { hpSesaat('akun'); ACT['hp-akun'](); }
+    },
+    'hp-akun': () => {
+      if (!S.me) return;
+      openSheet('Akun', '<div class="hp-akun"><b>' + esc(S.me.nama || '') + '</b><span class="muted small">' + esc(S.me.email || '') + (S.me.peran === 'admin' ? ' · Admin' : '') + '</span></div><div class="sheet-list">' +
+        sheetItem('logout', 'Keluar', '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>', { danger: true }) + '</div>');
+    }
+  });
+  window.addEventListener('resize', () => { if (S.screen === 'home' && !isLaptop()) hpTab(HP_TAB); });
+  new MutationObserver(() => { if (S.screen === 'home' && !isLaptop()) requestAnimationFrame(() => hpTab(HP_TAB)); }).observe(document.getElementById('scr-home'), { attributes: true, attributeFilter: ['class'] });
   function dskDoc(el) { const r = el.closest('[data-id]'); return r ? S.docs.find(x => x.id === r.dataset.id) : null; }
   Object.assign(ACT, {
-    'dsk-pick': el => { const d = dskDoc(el); if (d) dskTampil(d); },
+    'dsk-pick': el => { const d = dskDoc(el); if (!d) return; if (!isLaptop()) { ACT['doc-menu'](el.closest('[data-id]')); return; } dskTampil(d); },   // v3.14: di HP buka menu dokumen
     'dsk-view': el => { const d = dskDoc(el); if (d) { S.menuDoc = d; ACT['doc-preview'](); } },
     'dsk-edit': el => { const d = dskDoc(el); if (d) { S.menuDoc = d; ACT['doc-edit'](); } },
     'dsk-down': el => { const d = dskDoc(el); if (d) { S.menuDoc = d; ACT['doc-open'](); } },
