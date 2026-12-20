@@ -750,3 +750,28 @@ html, body { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; text-siz
   #scr-home .menu-grid [data-act="merge-open"], #scr-home .menu-grid [data-act="sigscan-home"], #scr-home .menu-grid #btn-admin { order: 2; }
   #scr-home .menu-grid #mi-edok { order: 1; }
 }
+
+/* v3.10b · EDIT LANGSUNG DI RUANG KERJA */
+.ed-close { display: inline-flex; align-items: center; gap: 6px; margin-left: 12px; border: 1px solid rgba(255, 255, 255, 0.35); background: rgba(255, 255, 255, 0.08); color: #FFFFFF; font: inherit; font-size: 12.5px; font-weight: 600; padding: 5px 12px; border-radius: 8px; cursor: pointer; }
+.ed-close:hover { background: #DC2626; border-color: #DC2626; }
+.ed-hint { flex-shrink: 0; background: #FEF3C7; border-bottom: 1px solid var(--gold); padding: 7px 16px; font-size: 12.5px; color: #92400E; }
+.ed-ov { position: absolute; inset: 0; }
+.ed-ln { position: absolute; box-sizing: border-box; border-radius: 2px; outline: 1px dashed rgba(11, 59, 111, 0.3); cursor: text; }
+.ed-ln:hover { outline: 2px solid var(--navy); background: rgba(11, 59, 111, 0.06); }
+.ed-ln.ubah { outline: 1px dashed rgba(217, 119, 6, 0.9); }
+.ed-sgb { position: absolute; z-index: 3; cursor: move; touch-action: none; border-radius: 3px; }
+.edoc-screen.geser .ed-sgb { cursor: grab; }
+.ed-sgb img { width: 100%; height: 100%; display: block; pointer-events: none; }
+.ed-sgb:hover, .ed-sgb.on { outline: 2px solid var(--navy); outline-offset: 2px; }
+.ed-sgb.on { z-index: 4; } .ed-sgb:hover { z-index: 5; }
+.ed-sg-x { display: none; position: absolute; top: -30px; left: -4px; width: 22px; height: 22px; border-radius: 11px; border: 0; background: var(--danger); color: #FFFFFF; font-size: 14px; font-weight: 800; line-height: 22px; padding: 0; cursor: pointer; }
+.ed-sg-res { display: none; position: absolute; right: -9px; bottom: -9px; width: 16px; height: 16px; border-radius: 4px; background: var(--navy); border: 2px solid #FFFFFF; cursor: nwse-resize; }
+.ed-sgb.on .ed-sg-x, .ed-sgb.on .ed-sg-res, .ed-sgb:hover .ed-sg-x, .ed-sgb:hover .ed-sg-res { display: block; }
+.edoc-screen.geser .ed-sg-x, .edoc-screen.geser .ed-sg-res { display: none !important; }
+#ed-input { z-index: 6; }
+.ed-fmt { position: fixed; z-index: 60; display: flex; align-items: center; gap: 10px; background: var(--bg2); border-radius: 12px; padding: 6px 10px; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.22); }
+.ed-ket { position: absolute; left: 16px; display: inline-flex; align-items: center; gap: 8px; color: #FDE68A; font-size: 12px; }
+.ed-ket i { width: 8px; height: 8px; border-radius: 4px; background: var(--gold); display: inline-block; }
+.ed-ket b { color: #FFFFFF; }
+.ed-tutup-btns { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-top: 6px; }
+.ed-tutup-btns .btn { height: 44px; }

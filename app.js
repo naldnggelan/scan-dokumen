@@ -1772,6 +1772,7 @@
       sig = ttdList().find(t => t.id === SIG.sel);
       if (!sig) { toast('Tanda tangan dulu di kotak putih.', true); return; }
     }
+    if (SIG.dariEdok) { SIG.dariEdok = false; edokTampil(); edTambahTtd(sig); return; }   // v3.10b: dari Edit Dokumen
     if (SIG.dariTeks) { txDariTtd(sig); return; }   // v3.9f: dipilih dari layar Edit Teks
     const p = S.pages[S.signPage]; if (!p) { show('save'); return; }
     p.ttd = p.ttd || [];
@@ -2033,6 +2034,7 @@
       if (i >= 0) openPlace(); else openSignPad('add');
     },
     'sign-pad-back': () => {
+      if (SIG.dariEdok) { SIG.dariEdok = false; edokTampil(); return; }   // v3.10b
       if (SIG.dariTeks) { txDariTtd(null); return; }   // v3.9f
       const p = S.pages[S.signPage];
       if (p && p.ttd && p.ttd.length) openPlace(); else { show('save'); renderPages(); renderSignCard(); }
@@ -2251,6 +2253,7 @@
   }
   function sigBackToPad() {
     if (SCAN.home) { goHome(); return; }
+    if (SIG.dariEdok) { SIG.dariEdok = false; edokTampil(); return; }   // v3.10b
     if (SIG.dariTeks) { txDariTtd(null); return; }   // v3.9f
     show('sign-pad');
     sigTab('foto'); renderSavedSigs();
@@ -3085,6 +3088,8 @@
     return h.join('');
   }
   function edokRender() {
+    if (ED.edit) edSelesai(true);
+    const inp0 = $('#ed-input'); if (inp0 && inp0.parentNode !== $('#ed-view')) $('#ed-view').appendChild(inp0);
     const ada = S.pages.length > 0, nama = ($('#file-name').value || '').trim();
     $('#ed-title').textContent = (ada ? (nama || 'Dokumen') + '.pdf' : 'Edit Dokumen') + ' — Scan Dokumen';
     $('#ed-empty').classList.toggle('hidden', ada);
@@ -3096,10 +3101,12 @@
     $('#ed-pages').innerHTML = S.pages.map((p, i) => {
       const H = Math.round(W * p.h / p.w), bw = miring ? H : W, bh = miring ? W : H;
       return '<div class="ed-pg' + (i === ED.cur ? ' on' : '') + '" data-i="' + i + '" style="width:' + bw + 'px;height:' + bh + 'px">' +
-        '<div class="ed-pg-in" style="width:' + W + 'px;height:' + H + 'px;transform:translate(-50%,-50%) rotate(' + ED.rot + 'deg)"><img src="' + edokUrl(p) + '" alt="" draggable="false">' + edokOverlay(p, W, H) + '</div></div>';
+        '<div class="ed-pg-in" style="width:' + W + 'px;height:' + H + 'px;transform:translate(-50%,-50%) rotate(' + ED.rot + 'deg)"><img src="' + edokUrl(p) + '" alt="" draggable="false"><div class="ed-ov">' + edokOvHtml(i, W, H) + '</div></div></div>';
     }).join('');
     $('#ed-zoom').textContent = Math.round(ED.zoom * 100) + '%';
     $('#scr-edoc').classList.toggle('geser', ED.alat === 'geser');
+    $('#scr-edoc').classList.toggle('mode-teks', ED.alat === 'teks');
+    $('#ed-hint').classList.toggle('hidden', ED.alat !== 'teks' || !ada);
     $$('#scr-edoc [data-alat]').forEach(b => b.classList.toggle('aktif', b.dataset.alat === ED.alat));
     edokStatus();
   }
@@ -3112,10 +3119,13 @@
       if (b.dataset.need === 'kiri') ok = ada && ED.cur > 0;
       if (b.dataset.need === 'kanan') ok = ada && ED.cur < S.pages.length - 1;
       if (b.dataset.need === 'pdf') ok = ada && !!(p && p.origin === 'pdf');
+      if (b.dataset.need === 'teksdok') ok = ada && S.pages.some(q => q.lapisTeks && q.lapisTeks.length);
+      if (b.dataset.need === 'undo') ok = ada && ED.undo && ED.undo.length > 0;
       b.classList.toggle('mati', !ok); if (b.tagName === 'BUTTON') b.disabled = !ok;
     });
     $$('#ed-thumbs .ed-th').forEach((b, i) => b.classList.toggle('on', i === ED.cur));
     $$('#ed-pages .ed-pg').forEach((b, i) => b.classList.toggle('on', i === ED.cur));
+    $('#ed-ket').classList.toggle('hidden', !edokBerubah());
   }
   function edokKe(i, gulir) {
     if (!S.pages.length) return;
@@ -3137,8 +3147,10 @@
     const pdfs = files.filter(f => /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name)), imgs = files.filter(f => /^image\//.test(f.type));
     if (!tambah && S.pages.length && (pdfs.length || imgs.length)) { ED.file = files; edokKonfirmBuka(); return; }
     S.edok = true;
+    const kosong = !S.pages.length;
     for (const f of pdfs) await importPdf(f);
     if (imgs.length) await handleGallery(imgs);
+    if (kosong) { ED.ubah = false; ED.undo = []; } else ED.ubah = true;   // dokumen baru dibuka = belum ada perubahan
     edokTampil();
   }
   function edokKonfirmBuka() {
@@ -3160,10 +3172,10 @@
         sheetItem('edok-dari-dok', 'Buka dari Dokumen Saya', icCloud(20)) +
         sheetItem('edok-simpan', 'Simpan ke Drive', icCloud(20), { disabled: !ada }) +
         sheetItem('edok-unduh', 'Unduh PDF', IC.down, { disabled: !ada }) +
-        sheetItem('edok-tutup-dok', 'Tutup dokumen', IC.trash, { disabled: !ada, danger: true }) + '</div>');
+        sheetItem('edok-tutup-btn', 'Tutup dokumen', IC.trash, { disabled: !ada, danger: true }) + '</div>');
     },
     'edok-dari-dok': () => { closeSheet(); edokDaftarDok(); },
-    'edok-doc': el => { const d = (S.docs || []).find(x => x.id === el.dataset.id); closeSheet(); if (d) { S.edok = true; S.menuDoc = d; ACT['doc-edit'](); } },
+    'edok-doc': el => { const d = (S.docs || []).find(x => x.id === el.dataset.id); closeSheet(); if (d) { S.edok = true; ED.ubah = false; ED.undo = []; S.menuDoc = d; ACT['doc-edit'](); } },
     'edok-file-tambah': () => { closeSheet(); const f = ED.file; ED.file = null; edokImpor(f, true); },
     'edok-file-ganti': () => { closeSheet(); const f = ED.file; ED.file = null; bersihkanDraf(); ED.cur = 0; edokImpor(f, true); },
     'edok-tutup-dok': () => {
@@ -3177,18 +3189,18 @@
     'edok-paslebar': () => { const v = $('#ed-view'), p = S.pages[ED.cur]; if (!p) return; const w = ED.rot % 180 ? p.h / p.w : 1; edokZoom((v.clientWidth - 56) / (ED_BASE * w)); },
     'edok-pashal': () => { const v = $('#ed-view'), p = S.pages[ED.cur]; if (!p) return; const r = ED.rot % 180 ? p.w / p.h : p.h / p.w, rw = ED.rot % 180 ? p.h / p.w : 1; edokZoom(Math.min((v.clientHeight - 40) / (ED_BASE * r), (v.clientWidth - 56) / (ED_BASE * rw))); edokKe(ED.cur, true); },
     'edok-putarview': () => { ED.rot = (ED.rot + 90) % 360; edokRender(); edokKe(ED.cur, true); },
-    'edok-alat': el => { ED.alat = el.dataset.alat; edokRender(); },
+    'edok-alat': el => { if (ED.edit) edSelesai(true); ED.alat = el.dataset.alat; if (ED.alat === 'teks') ED.rot = 0; ED.sigAktif = null; edokRender(); },
     'edok-teks': () => { if (S.pages[ED.cur]) bukaEditTeks(ED.cur); },
     'edok-ttd': async () => { if (!S.pages[ED.cur]) return; await bukaEditTeks(ED.cur, true); if (S.screen === 'text') requestAnimationFrame(() => txPopBuka()); },
-    'edok-tepi': () => { if (!S.pages[ED.cur]) return; S.menuPage = ED.cur; ACT['page-edit'](); },
+    'edok-tepi': () => { if (!S.pages[ED.cur]) return; ED.ubah = true; S.menuPage = ED.cur; ACT['page-edit'](); },
     'edok-hapus': () => {
       if (!S.pages[ED.cur]) return;
       openSheet('Hapus halaman ' + (ED.cur + 1) + '?', '<div class="row gap10"><button class="btn btn-ghost grow" data-act="sheet-close">Batal</button><button class="btn btn-danger grow" data-act="edok-hapus-ya">Hapus</button></div>');
     },
-    'edok-hapus-ya': () => { closeSheet(); S.pages.splice(ED.cur, 1); S.lastPdf = null; updateDraftBanner(); if (ED.cur >= S.pages.length) ED.cur = Math.max(0, S.pages.length - 1); edokRender(); },
-    'edok-putar': async () => { if (!S.pages[ED.cur]) return; await putarHalaman(ED.cur); edokRender(); },
-    'edok-kiri': () => { const i = ED.cur; if (i < 1) return; const t = S.pages[i]; S.pages[i] = S.pages[i - 1]; S.pages[i - 1] = t; S.lastPdf = null; ED.cur = i - 1; edokRender(); },
-    'edok-kanan': () => { const i = ED.cur; if (i >= S.pages.length - 1) return; const t = S.pages[i]; S.pages[i] = S.pages[i + 1]; S.pages[i + 1] = t; S.lastPdf = null; ED.cur = i + 1; edokRender(); },
+    'edok-hapus-ya': () => { closeSheet(); ED.ubah = true; S.pages.splice(ED.cur, 1); S.lastPdf = null; updateDraftBanner(); if (ED.cur >= S.pages.length) ED.cur = Math.max(0, S.pages.length - 1); edokRender(); },
+    'edok-putar': async () => { if (!S.pages[ED.cur]) return; ED.ubah = true; await putarHalaman(ED.cur); edokRender(); },
+    'edok-kiri': () => { const i = ED.cur; if (i < 1) return; ED.ubah = true; const t = S.pages[i]; S.pages[i] = S.pages[i - 1]; S.pages[i - 1] = t; S.lastPdf = null; ED.cur = i - 1; edokRender(); },
+    'edok-kanan': () => { const i = ED.cur; if (i >= S.pages.length - 1) return; ED.ubah = true; const t = S.pages[i]; S.pages[i] = S.pages[i + 1]; S.pages[i + 1] = t; S.lastPdf = null; ED.cur = i + 1; edokRender(); },
     'edok-simpan': () => { closeSheet(); if (!S.pages.length) return; S.edok = false; S.dariEdok = true; openSave(); },
     'edok-unduh': async () => {
       closeSheet(); if (!S.pages.length) return;
@@ -3210,20 +3222,220 @@
     let n = 0; $$('#ed-pages .ed-pg').forEach((el, i) => { if (el.getBoundingClientRect().top <= top) n = i; });
     if (n !== ED.cur) { ED.cur = n; edokStatus(); const th = $('#ed-thumbs .ed-th[data-i="' + n + '"]'); if (th) th.scrollIntoView({ block: 'nearest' }); }
   }, true);
+  function edPutarVek(dx, dy) { const r = ((ED.rot % 360) + 360) % 360; return r === 90 ? [dy, -dx] : r === 180 ? [-dx, -dy] : r === 270 ? [-dy, dx] : [dx, dy]; }
   document.addEventListener('pointerdown', e => {
     if (S.screen !== 'edoc' || !e.target.closest) return;
-    const v = e.target.closest('#ed-view'); if (!v) return;
-    const pg = e.target.closest('.ed-pg'); if (pg && ED.alat === 'pilih') { ED.cur = +pg.dataset.i; edokStatus(); }
-    if (ED.alat === 'geser') { e.preventDefault(); ED.geser = { x: e.clientX, y: e.clientY, sl: v.scrollLeft, st: v.scrollTop }; v.classList.add('menyeret'); }
+    const v = e.target.closest('#ed-view'); if (!v || e.target.id === 'ed-input') return;
+    const pg = e.target.closest('.ed-pg');
+    if (ED.alat === 'geser') { e.preventDefault(); if (ED.edit) edSelesai(true); ED.geser = { x: e.clientX, y: e.clientY, sl: v.scrollLeft, st: v.scrollTop }; v.classList.add('menyeret'); return; }
+    if (pg && ED.cur !== +pg.dataset.i) { ED.cur = +pg.dataset.i; edokStatus(); }
+    const sg = e.target.closest('.ed-sgb');
+    if (sg && pg) {   // tanda tangan: pilih, geser, ubah ukuran
+      e.preventDefault(); if (ED.edit) edSelesai(true);
+      if (e.target.closest('.ed-sg-x')) return;
+      const i = +pg.dataset.i, si = +sg.dataset.si, p = S.pages[i], t = p && p.ttd && p.ttd[si]; if (!t) return;
+      ED.sigAktif = { i: i, si: si }; $$('#ed-pages .ed-sgb').forEach(b => b.classList.toggle('on', b === sg));
+      const pin = edPgIn(i);
+      ED.seret = { i: i, si: si, box: sg, res: !!e.target.closest('.ed-sg-res'), sx: e.clientX, sy: e.clientY, x: t.x, y: t.y, w: t.w, W: pin.offsetWidth, H: pin.offsetHeight, snap: { id: p.id, teks: JSON.stringify(p.teks || null), ttd: JSON.stringify(p.ttd) }, gerak: false };
+      return;
+    }
+    if (ED.sigAktif) { ED.sigAktif = null; $$('#ed-pages .ed-sgb.on').forEach(b => b.classList.remove('on')); }
+    const ln = ED.alat === 'teks' ? e.target.closest('.ed-ln') : null, k = ln ? +ln.dataset.k : -1;
+    if (ED.edit) { e.preventDefault(); edSelesai(true); }
+    if (ln && pg) {
+      e.preventDefault();
+      const i = +pg.dataset.i, r = edPgIn(i).getBoundingClientRect();
+      edMulai(i, k, ED.rot ? null : e.clientX - r.left);
+    }
   });
-  document.addEventListener('pointermove', e => { const g = ED.geser; if (!g) return; const v = $('#ed-view'); v.scrollLeft = g.sl - (e.clientX - g.x); v.scrollTop = g.st - (e.clientY - g.y); });
-  document.addEventListener('pointerup', () => { if (ED.geser) { ED.geser = null; $('#ed-view').classList.remove('menyeret'); } });
+  document.addEventListener('pointermove', e => {
+    const g = ED.geser;
+    if (g) { const v = $('#ed-view'); v.scrollLeft = g.sl - (e.clientX - g.x); v.scrollTop = g.st - (e.clientY - g.y); return; }
+    const d = ED.seret; if (!d) return;
+    const p = S.pages[d.i], t = p && p.ttd && p.ttd[d.si]; if (!t) return;
+    const vk = edPutarVek(e.clientX - d.sx, e.clientY - d.sy), dx = vk[0] / d.W, dy = vk[1] / d.H;
+    if (Math.abs(dx) + Math.abs(dy) > 0.002) d.gerak = true;
+    if (d.res) t.w = Math.max(0.05, Math.min(1 - t.x, d.w + dx));
+    else { const h0 = t.w * p.w / t.ar / p.h; t.x = Math.max(0, Math.min(1 - t.w, d.x + dx)); t.y = Math.max(0, Math.min(1 - h0, d.y + dy)); }
+    const hF = t.w * p.w / t.ar / p.h; if (t.y + hF > 1) t.y = Math.max(0, 1 - hF);
+    Object.assign(d.box.style, { left: t.x * d.W + 'px', top: t.y * d.H + 'px', width: t.w * d.W + 'px', height: t.w * d.W / t.ar + 'px' });
+  });
+  document.addEventListener('pointerup', () => {
+    if (ED.geser) { ED.geser = null; $('#ed-view').classList.remove('menyeret'); }
+    const d = ED.seret; ED.seret = null;
+    if (d && d.gerak) { ED.undo.push(d.snap); edTandai(); }
+  });
   // seret file PDF/gambar ke ruang kerja
   ['dragover', 'drop'].forEach(t => document.addEventListener(t, e => {
     if (S.screen !== 'edoc' || !e.target.closest || !e.target.closest('#ed-view, #ed-empty')) return;
     e.preventDefault();
     if (t === 'drop' && e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) edokImpor(e.dataTransfer.files, false);
   }));
+  // ---------- v3.10b · EDIT LANGSUNG DI RUANG KERJA (teks & tanda tangan) + pengingat simpan ----------
+  ED.edit = null; ED.undo = []; ED.sampel = new Map(); ED.ubah = false; ED.seret = null;
+  function edTandai() { ED.ubah = true; S.lastPdf = null; edokStatus(); }
+  function edSnap(i) { const p = S.pages[i]; if (!p) return; ED.undo.push({ id: p.id, teks: JSON.stringify(p.teks || null), ttd: JSON.stringify(p.ttd || null) }); if (ED.undo.length > 80) ED.undo.shift(); }
+  async function edSampel(p) {
+    let c = ED.sampel.get(p.id);
+    if (!c || c.blob !== p.fullBlob) { c = { blob: p.fullBlob, cv: downscale(await blobToCanvas(p.fullBlob), 1600) }; ED.sampel.set(p.id, c); }
+    return c.cv;
+  }
+  function edPgIn(i) { return $('#ed-pages .ed-pg[data-i="' + i + '"] .ed-pg-in'); }
+  function edokOvHtml(i, W, H) {
+    const p = S.pages[i], e = ED.edit && ED.edit.i === i ? ED.edit : null, h = [];
+    (p.teks || []).forEach(t => { if (t.type === 'cover') h.push('<div class="ed-cv" style="left:' + t.x * W + 'px;top:' + t.y * H + 'px;width:' + t.w * W + 'px;height:' + t.h * H + 'px;background:' + t.bg + '"></div>'); });
+    (p.teks || []).forEach(t => {
+      if (t.type !== 'text' || !String(t.text || '').trim() || (e && t.src === e.k)) return;
+      const f = t.fs * W, top = t.bl != null ? t.bl * H - TX_BASE * f : t.y * H;
+      h.push('<div class="ed-tx" style="left:' + t.x * W + 'px;top:' + top + 'px;font:' + txFont(t.font === 'times', t.bold, f).replace(/"/g, '&quot;') + ';color:' + t.color + (t.sx && t.sx !== 1 ? ';transform:scaleX(' + t.sx + ')' : '') + '">' + esc(t.text) + '</div>');
+    });
+    if (ED.alat === 'teks' && p.lapisTeks) p.lapisTeks.forEach((b, k) => {
+      if (e && e.k === k) return;
+      const t = (p.teks || []).find(q => q.type === 'text' && q.src === k), ubah = (p.teks || []).some(q => q.src === k);
+      const lebar = Math.max(b.w * W, t ? txLebar(t.text, b.serif, t.bold) * t.fs * W * (b.sx || 1) : 0);
+      h.push('<div class="ed-ln' + (ubah ? ' ubah' : '') + '" data-k="' + k + '" title="Klik untuk mengubah" style="left:' + (b.x * W - 2) + 'px;top:' + (b.y * H - 1) + 'px;width:' + (lebar + 4) + 'px;height:' + (b.h * H + 2) + 'px"></div>');
+    });
+    (p.ttd || []).forEach((t, si) => {
+      const w = t.w * W, on = ED.sigAktif && ED.sigAktif.i === i && ED.sigAktif.si === si;
+      h.push('<div class="ed-sgb' + (on ? ' on' : '') + '" data-si="' + si + '" style="left:' + t.x * W + 'px;top:' + t.y * H + 'px;width:' + w + 'px;height:' + w / t.ar + 'px"><img src="' + t.data + '" alt="Tanda tangan" draggable="false"><button class="ed-sg-x" data-act="edok-ttd-del" data-i="' + i + '" data-si="' + si + '" aria-label="Hapus tanda tangan">×</button><span class="ed-sg-res" aria-hidden="true"></span></div>');
+    });
+    return h.join('');
+  }
+  function edokOv(i) {
+    const pin = edPgIn(i); if (!pin) return;
+    const ov = pin.querySelector('.ed-ov'); ov.innerHTML = edokOvHtml(i, pin.offsetWidth, pin.offsetHeight);
+  }
+  // --- edit teks langsung ---
+  async function edMulai(i, k, cx) {
+    const p = S.pages[i], b = p && p.lapisTeks && p.lapisTeks[k]; if (!b) return;
+    const t = (p.teks || []).find(q => q.type === 'text' && q.src === k), ada = (p.teks || []).some(q => q.src === k);
+    let bg = '#FFFFFF';
+    try { TX.sample = await edSampel(p); if (b.tinta == null) b.tinta = txTinta(b); const kt = txKotakTutup(b); bg = txWarna(kt.x, kt.y, kt.w, kt.h); } catch (er) { /* pakai putih */ } finally { if (S.screen !== 'text') TX.sample = null; }
+    if (b.tinta == null) b.tinta = '#000000';
+    ED.cur = i; ED.edit = { i: i, k: k, bg: bg, st: { text: ada ? (t ? t.text : '') : b.text, fs: t ? t.fs : b.fs, bold: t ? t.bold : b.bold, color: t ? t.color : b.tinta } };
+    edokOv(i); edokStatus(); edPasang(cx);
+  }
+  function edPasang(cx) {
+    const e = ED.edit; if (!e) return;
+    const pin = edPgIn(e.i), p = S.pages[e.i], b = p.lapisTeks[e.k], s = e.st, inp = $('#ed-input'); if (!pin) return;
+    const W = pin.offsetWidth, H = pin.offsetHeight, f = s.fs * W, sx = b.sx || 1;
+    if (inp.parentNode !== pin) pin.appendChild(inp);
+    if (inp.value !== s.text) inp.value = s.text;
+    inp.classList.remove('hidden');
+    Object.assign(inp.style, { left: (b.x * W - 3) + 'px', top: (b.bl * H - TX_BASE * f - 2) + 'px', height: (f + 4) + 'px', lineHeight: (f + 4) + 'px', font: txFont(b.serif, s.bold, f), color: s.color, background: e.bg, transform: sx !== 1 ? 'scaleX(' + sx + ')' : '', width: Math.max(b.w * W / sx + 16, txLebar(s.text, b.serif, s.bold) * f + 16, 40) + 'px' });
+    if (document.activeElement !== inp) inp.focus({ preventScroll: true });
+    if (cx != null) {
+      const rel = (cx - b.x * W) / (f * sx); let n = 0;
+      while (n < s.text.length && txLebar(s.text.slice(0, n + 1), b.serif, s.bold) < rel - txLebar(s.text.charAt(n), b.serif, s.bold) / 2) n++;
+      if (rel > txLebar(s.text, b.serif, s.bold)) n = s.text.length;
+      try { inp.setSelectionRange(n, n); } catch (er) { /* abaikan */ }
+    }
+    const fm = $('#ed-fmt'), r = inp.getBoundingClientRect();
+    fm.classList.remove('hidden');
+    fm.style.left = Math.max(8, Math.min(window.innerWidth - fm.offsetWidth - 8, r.left)) + 'px';
+    fm.style.top = Math.max(8, r.top - fm.offsetHeight - 10) + 'px';
+    $('#ed-fsz').textContent = Math.round(s.fs * TX_PT);
+    $('#ed-fb').setAttribute('aria-pressed', String(!!s.bold));
+    $$('#ed-fmt [data-color]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.color.toLowerCase() === s.color.toLowerCase())));
+  }
+  function edSelesai(simpan) {
+    const e = ED.edit; if (!e) return;
+    ED.edit = null;
+    const inp = $('#ed-input'); inp.classList.add('hidden'); $('#ed-fmt').classList.add('hidden');
+    const p = S.pages[e.i], b = p && p.lapisTeks && p.lapisTeks[e.k], s = e.st;
+    if (simpan && b) {
+      const teks = p.teks || [];
+      const lama = JSON.stringify(teks.filter(t => t.src === e.k).map(t => { const c = Object.assign({}, t); delete c.id; return c; }));
+      const asli = s.text === b.text && Math.abs(s.fs - b.fs) < 1e-9 && s.bold === b.bold && s.color === b.tinta, baru = [];
+      if (!asli) {
+        const kt = txKotakTutup(b);
+        baru.push({ type: 'cover', src: e.k, x: kt.x, y: kt.y, w: kt.w, h: kt.h, bg: e.bg || '#FFFFFF' });
+        if (s.text.trim()) baru.push({ type: 'text', src: e.k, x: b.x, y: b.y, bl: b.bl, fs: s.fs, text: s.text, bold: s.bold, color: s.color, font: b.serif ? 'times' : 'helvetica', sx: b.sx || 1 });
+      }
+      if (JSON.stringify(baru) !== lama) {
+        edSnap(e.i);
+        p.teks = teks.filter(t => t.src !== e.k).concat(baru.map(t => Object.assign({ id: uid() }, t)));
+        if (!p.teks.length) delete p.teks;
+        edTandai();
+      }
+    }
+    edokOv(e.i);
+  }
+  function edGaya(fn) { const e = ED.edit; if (!e) return; fn(e.st); edPasang(); }
+  // --- tanda tangan langsung ---
+  function edTtdPop(btn) {
+    const list = ttdList(), pop = $('#ed-ttd-pop'), r = btn.getBoundingClientRect();
+    $('#ed-ttd-list').innerHTML = list.map(t => '<button class="tx-pop-item" data-act="edok-ttd-pick" data-id="' + esc(t.id) + '"><img src="' + t.data + '" alt="Tanda tangan tersimpan">' + (t.src === 'foto' ? '<span>Foto</span>' : '') + '</button>').join('') ||
+      '<p class="muted small">Belum ada tanda tangan tersimpan. Buat baru atau ambil dari foto.</p>';
+    pop.classList.remove('hidden');
+    pop.style.top = (r.bottom + 8) + 'px'; pop.style.left = Math.max(12, Math.min(window.innerWidth - pop.offsetWidth - 12, r.left)) + 'px';
+  }
+  function edTtdTutup() { const p = $('#ed-ttd-pop'); if (p) p.classList.add('hidden'); }
+  function edTambahTtd(sig) {
+    const i = ED.cur, p = S.pages[i]; if (!p || !sig) return;
+    const w = 0.3, hF = w * p.w / sig.ar / p.h, pin = edPgIn(i), v = $('#ed-view');
+    let y = 0.7;
+    if (pin && v) { const r = pin.getBoundingClientRect(), vr = v.getBoundingClientRect(); y = ((vr.top + vr.height * 0.55) - r.top) / r.height - hF / 2; }
+    let x = 0.56; y = Math.max(0, Math.min(1 - hF, y));
+    for (let n = 0; n < 12 && (p.ttd || []).some(t => Math.abs(t.x - x) < 0.02 && Math.abs(t.y - y) < 0.02); n++) { x = Math.min(1 - w, x + 0.03); y = Math.min(1 - hF, y + 0.035); }
+    edSnap(i);
+    p.ttd = p.ttd || []; p.ttd.push({ sid: sig.id, data: sig.data, ar: sig.ar, w: w, x: x, y: y });
+    ED.sigAktif = { i: i, si: p.ttd.length - 1 };
+    edTandai(); edokOv(i);
+  }
+  function edokBerubah() { return S.pages.length > 0 && ED.ubah; }
+  function edokTutupDok() {
+    if (ED.edit) edSelesai(true);
+    if (!S.pages.length) { S.edok = false; goHome(); return; }
+    if (!edokBerubah()) { bersihkanDraf(); ED.ubah = false; ED.undo = []; S.edok = false; goHome(); return; }
+    openSheet('Simpan perubahan?', '<p class="muted">Dokumen <b>' + esc(currentFileName()) + '</b> sudah diedit tetapi belum disimpan. Simpan ke Google Drive sebelum menutup?</p>' +
+      '<div class="ed-tutup-btns"><button class="btn btn-primary" data-act="edok-simpan">Simpan ke Drive</button><button class="btn btn-danger" data-act="edok-tutup-buang">Tutup tanpa menyimpan</button><button class="btn btn-ghost" data-act="sheet-close">Batal</button></div>');
+  }
+  Object.assign(ACT, {
+    'edok-ttd-menu': el => { if (ED.edit) edSelesai(true); if (!S.pages.length) return; if ($('#ed-ttd-pop').classList.contains('hidden')) edTtdPop(el); else edTtdTutup(); },
+    'edok-ttd-pick': el => { const sig = ttdList().find(t => t.id === el.dataset.id); edTtdTutup(); if (sig) edTambahTtd(sig); },
+    'edok-ttd-baru': () => { edTtdTutup(); SIG.dariEdok = true; S.signPage = ED.cur; SIG.active = -1; openSignPad('add'); },
+    'edok-ttd-del': el => { const p = S.pages[+el.dataset.i]; if (!p || !p.ttd) return; edSnap(+el.dataset.i); p.ttd.splice(+el.dataset.si, 1); if (!p.ttd.length) delete p.ttd; ED.sigAktif = null; edTandai(); edokOv(+el.dataset.i); },
+    'edok-undo': () => {
+      if (ED.edit) edSelesai(false);
+      const u = ED.undo.pop(); if (!u) return;
+      const i = S.pages.findIndex(p => p.id === u.id); if (i < 0) { edokStatus(); return; }
+      const p = S.pages[i], t = JSON.parse(u.teks), g = JSON.parse(u.ttd);
+      if (t) p.teks = t; else delete p.teks; if (g) p.ttd = g; else delete p.ttd;
+      ED.sigAktif = null; S.lastPdf = null; ED.ubah = true; edokOv(i); edokStatus();
+    },
+    'edok-fsize': el => edGaya(s => { s.fs = Math.max(4, Math.min(120, Math.round(s.fs * TX_PT) + (+el.dataset.d))) / TX_PT; }),
+    'edok-fbold': () => edGaya(s => { s.bold = !s.bold; }),
+    'edok-fcolor': el => edGaya(s => { s.color = el.dataset.color; }),
+    'edok-tutup-btn': () => edokTutupDok(),
+    'edok-tutup-buang': () => { closeSheet(); bersihkanDraf(); ED.ubah = false; ED.undo = []; S.edok = false; goHome(); }
+  });
+  document.addEventListener('input', e => {
+    if (e.target.id !== 'ed-input' || !ED.edit) return;
+    const st = ED.edit.st, p = S.pages[ED.edit.i], b = p.lapisTeks[ED.edit.k], pin = edPgIn(ED.edit.i);
+    st.text = e.target.value;
+    if (pin) e.target.style.width = Math.max(b.w * pin.offsetWidth / (b.sx || 1) + 16, txLebar(st.text, b.serif, st.bold) * st.fs * pin.offsetWidth + 16, 40) + 'px';
+  });
+  document.addEventListener('keydown', e => {
+    if (S.screen !== 'edoc') return;
+    if (e.target.id === 'ed-input') {
+      if (e.key === 'Enter') { e.preventDefault(); edSelesai(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); edSelesai(false); }
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z') && !/INPUT|TEXTAREA/.test(e.target.tagName)) { e.preventDefault(); ACT['edok-undo'](); }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && ED.sigAktif && !/INPUT|TEXTAREA/.test(e.target.tagName)) { e.preventDefault(); const a = ED.sigAktif; ACT['edok-ttd-del']({ dataset: { i: a.i, si: a.si } }); }
+  });
+  document.addEventListener('focusout', e => { if (e.target.id === 'ed-input' && ED.edit && S.screen === 'edoc') edSelesai(true); });
+  document.addEventListener('mousedown', e => {
+    if (S.screen !== 'edoc' || !e.target.closest) return;
+    if (e.target.closest('#ed-fmt') || (ED.edit && e.target.closest('#ed-view') && e.target.id !== 'ed-input')) e.preventDefault();
+  });
+  document.addEventListener('click', e => {
+    if (S.screen !== 'edoc' || !e.target.closest) return;
+    if (e.target.closest('#ed-ttd-foto')) { SIG.dariEdok = true; SCAN.home = false; S.signPage = ED.cur; SIG.active = -1; setTimeout(edTtdTutup, 0); return; }
+    if (!e.target.closest('#ed-ttd-pop') && !e.target.closest('[data-act="edok-ttd-menu"]')) edTtdTutup();
+  }, true);
   function edokMenu() { const m = $('#mi-edok'); if (m) m.classList.toggle('hidden', !isLaptop()); }   // menu hanya di laptop
   edokMenu();
   window.addEventListener('resize', () => { edokMenu(); if (S.screen === 'edoc' && !isLaptop()) { S.edok = false; goHome(); } });
