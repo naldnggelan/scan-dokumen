@@ -3142,15 +3142,15 @@
     $$('#ed-ribbon .ed-grp').forEach(g => g.classList.toggle('hidden', (' ' + g.dataset.tabs + ' ').indexOf(' ' + t + ' ') === -1));
   }
   function edokKembali() { if (S.edok && isLaptop()) { edokTampil(); return true; } return false; }
-  async function edokImpor(files, tambah) {
+  async function edokImpor(files, tambah, pegangan) {
     files = Array.from(files || []);
     const pdfs = files.filter(f => /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name)), imgs = files.filter(f => /^image\//.test(f.type));
-    if (!tambah && S.pages.length && (pdfs.length || imgs.length)) { ED.file = files; edokKonfirmBuka(); return; }
+    if (!tambah && S.pages.length && (pdfs.length || imgs.length)) { ED.file = files; ED.filePeg = pegangan || null; edokKonfirmBuka(); return; }
     S.edok = true;
     const kosong = !S.pages.length;
     for (const f of pdfs) await importPdf(f);
     if (imgs.length) await handleGallery(imgs);
-    if (kosong) { ED.ubah = false; ED.undo = []; } else ED.ubah = true;   // dokumen baru dibuka = belum ada perubahan
+    if (kosong) { ED.ubah = false; ED.undo = []; ED.handle = pegangan || null; } else ED.ubah = true;   // dokumen baru dibuka = belum ada perubahan
     edokTampil();
   }
   function edokKonfirmBuka() {
@@ -3171,13 +3171,14 @@
         '<label class="sheet-item">' + '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>' + '<span>Buka PDF dari komputer</span><input type="file" accept="application/pdf,.pdf" class="hidden" data-change="edok-buka"></label>' +
         sheetItem('edok-dari-dok', 'Buka dari Dokumen Saya', icCloud(20)) +
         sheetItem('edok-simpan', 'Simpan ke Drive', icCloud(20), { disabled: !ada }) +
+        sheetItem('edok-laptop', 'Simpan ke Laptop' + (ED.handle ? ' (timpa file lama)' : ''), IC.down, { disabled: !ada }) +
         sheetItem('edok-unduh', 'Unduh PDF', IC.down, { disabled: !ada }) +
         sheetItem('edok-tutup-btn', 'Tutup dokumen', IC.trash, { disabled: !ada, danger: true }) + '</div>');
     },
     'edok-dari-dok': () => { closeSheet(); edokDaftarDok(); },
-    'edok-doc': el => { const d = (S.docs || []).find(x => x.id === el.dataset.id); closeSheet(); if (d) { S.edok = true; ED.ubah = false; ED.undo = []; S.menuDoc = d; ACT['doc-edit'](); } },
+    'edok-doc': el => { const d = (S.docs || []).find(x => x.id === el.dataset.id); closeSheet(); if (d) { S.edok = true; ED.ubah = false; ED.undo = []; ED.handle = null; S.menuDoc = d; ACT['doc-edit'](); } },
     'edok-file-tambah': () => { closeSheet(); const f = ED.file; ED.file = null; edokImpor(f, true); },
-    'edok-file-ganti': () => { closeSheet(); const f = ED.file; ED.file = null; bersihkanDraf(); ED.cur = 0; edokImpor(f, true); },
+    'edok-file-ganti': () => { closeSheet(); const f = ED.file, pg = ED.filePeg; ED.file = null; ED.filePeg = null; bersihkanDraf(); ED.cur = 0; edokImpor(f, true, pg); },
     'edok-tutup-dok': () => {
       openSheet('Tutup dokumen?', '<p class="muted">Perubahan yang belum disimpan akan hilang.</p><div class="row gap10"><button class="btn btn-ghost grow" data-act="sheet-close">Batal</button><button class="btn btn-danger grow" data-act="edok-tutup-ya">Tutup</button></div>');
     },
@@ -3269,7 +3270,11 @@
   ['dragover', 'drop'].forEach(t => document.addEventListener(t, e => {
     if (S.screen !== 'edoc' || !e.target.closest || !e.target.closest('#ed-view, #ed-empty')) return;
     e.preventDefault();
-    if (t === 'drop' && e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) edokImpor(e.dataTransfer.files, false);
+    if (t === 'drop' && e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+      const fs = e.dataTransfer.files, its = Array.from(e.dataTransfer.items || []);
+      const ps = its.map(it => (it.kind === 'file' && it.getAsFileSystemHandle) ? it.getAsFileSystemHandle().catch(() => null) : Promise.resolve(null));   // v3.10d
+      Promise.all(ps).then(hs => edokImpor(fs, false, hs.find(x => x && x.kind === 'file' && /\.pdf$/i.test(x.name)) || null));
+    }
   }));
   // ---------- v3.10b · EDIT LANGSUNG DI RUANG KERJA (teks & tanda tangan) + pengingat simpan ----------
   ED.edit = null; ED.undo = []; ED.sampel = new Map(); ED.ubah = false; ED.seret = null;
@@ -3383,13 +3388,57 @@
     ED.sigAktif = { i: i, si: p.ttd.length - 1 };
     edTandai(); edokOv(i);
   }
+  // v3.10d · SIMPAN KE LAPTOP — menimpa file PDF yang dibuka dari laptop (File System Access API, Chrome/Edge)
+  async function edokSimpanLaptop(laluTutup) {
+    if (!S.pages.length) return false;
+    if (ED.edit) edSelesai(true);
+    let h = ED.handle, timpa = !!h;
+    try {
+      if (h) {
+        let izin = h.queryPermission ? await h.queryPermission({ mode: 'readwrite' }) : 'granted';
+        if (izin !== 'granted' && h.requestPermission) izin = await h.requestPermission({ mode: 'readwrite' });
+        if (izin !== 'granted') { h = null; timpa = false; }
+      }
+      if (!h) {
+        if (!window.showSaveFilePicker) {   // peramban tanpa dukungan: unduh biasa
+          const b0 = await buildPdf(); idle(); downloadBlob(b0, currentFileName()); ED.ubah = false; edokStatus();
+          toast('PDF diunduh ke folder Unduhan.'); if (laluTutup) edokTutupSesudahSimpan(); return true;
+        }
+        h = await window.showSaveFilePicker({ suggestedName: currentFileName(), types: [{ description: 'Dokumen PDF', accept: { 'application/pdf': ['.pdf'] } }] });
+        ED.handle = h;
+      }
+      const blob = await buildPdf();
+      busy('Menyimpan ke laptop…');
+      const w = await h.createWritable(); await w.write(blob); await w.close();
+      idle();
+      ED.ubah = false; edokStatus();
+      toast(timpa ? 'Tersimpan ke laptop — file lama ditimpa (' + h.name + ')' : 'Tersimpan ke laptop: ' + h.name);
+      if (laluTutup) edokTutupSesudahSimpan();
+      return true;
+    } catch (e) {
+      idle();
+      if (e && e.name === 'AbortError') return false;
+      toast('Gagal menyimpan ke laptop: ' + (e && e.message || e), true);
+      return false;
+    }
+  }
+  function edokTutupSesudahSimpan() { closeSheet(); bersihkanDraf(); ED.ubah = false; ED.undo = []; ED.handle = null; S.edok = false; goHome(); }
+  document.addEventListener('click', e => {
+    if (S.screen !== 'edoc' || !window.showOpenFilePicker || !e.target.closest) return;
+    const lb = e.target.closest('label'); if (!lb || !lb.querySelector('input[data-change="edok-buka"]')) return;
+    e.preventDefault(); e.stopPropagation();
+    window.showOpenFilePicker({ types: [{ description: 'Dokumen PDF', accept: { 'application/pdf': ['.pdf'] } }], multiple: false })
+      .then(async hs => { const hd = hs && hs[0]; if (!hd) return; const f = await hd.getFile(); closeSheet(); edokImpor([f], false, hd); })
+      .catch(er => { if (!er || er.name !== 'AbortError') toast('Tidak bisa membuka file: ' + (er && er.message || er), true); });
+  }, true);
   function edokBerubah() { return S.pages.length > 0 && ED.ubah; }
   function edokTutupDok() {
     if (ED.edit) edSelesai(true);
     if (!S.pages.length) { S.edok = false; goHome(); return; }
     if (!edokBerubah()) { bersihkanDraf(); ED.ubah = false; ED.undo = []; S.edok = false; goHome(); return; }
-    openSheet('Simpan perubahan?', '<p class="muted">Dokumen <b>' + esc(currentFileName()) + '</b> sudah diedit tetapi belum disimpan. Simpan ke Google Drive sebelum menutup?</p>' +
-      '<div class="ed-tutup-btns"><button class="btn btn-primary" data-act="edok-simpan">Simpan ke Drive</button><button class="btn btn-danger" data-act="edok-tutup-buang">Tutup tanpa menyimpan</button><button class="btn btn-ghost" data-act="sheet-close">Batal</button></div>');
+    openSheet('Simpan perubahan?', '<p class="muted">Dokumen <b>' + esc(currentFileName()) + '</b> sudah diedit tetapi belum disimpan. Simpan sebelum menutup?</p>' +
+      '<div class="ed-tutup-btns"><button class="btn btn-primary" data-act="edok-simpan">Simpan ke Drive</button><button class="btn ed-btn-lap" data-act="edok-laptop-tutup">Simpan ke Laptop' + (ED.handle ? ' (timpa file lama)' : '') + '</button><button class="btn ed-btn-buang" data-act="edok-tutup-buang">Tutup tanpa menyimpan</button><button class="btn btn-ghost" data-act="sheet-close">Batal</button></div>' +
+      (ED.handle ? '<p class="muted small ed-file-lama">File lama di laptop: <b>' + esc(ED.handle.name) + '</b></p>' : ''));
   }
   Object.assign(ACT, {
     'edok-ttd-menu': el => { if (ED.edit) edSelesai(true); if (!S.pages.length) return; if ($('#ed-ttd-pop').classList.contains('hidden')) edTtdPop(el); else edTtdTutup(); },
@@ -3408,7 +3457,9 @@
     'edok-fbold': () => edGaya(s => { s.bold = !s.bold; }),
     'edok-fcolor': el => edGaya(s => { s.color = el.dataset.color; }),
     'edok-tutup-btn': () => edokTutupDok(),
-    'edok-tutup-buang': () => { closeSheet(); bersihkanDraf(); ED.ubah = false; ED.undo = []; S.edok = false; goHome(); }
+    'edok-laptop': () => { closeSheet(); edokSimpanLaptop(false); },
+    'edok-laptop-tutup': () => edokSimpanLaptop(true),
+    'edok-tutup-buang': () => { closeSheet(); bersihkanDraf(); ED.ubah = false; ED.undo = []; ED.handle = null; S.edok = false; goHome(); }
   });
   document.addEventListener('input', e => {
     if (e.target.id !== 'ed-input' || !ED.edit) return;

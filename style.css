@@ -776,3 +776,9 @@ html, body { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; text-siz
 .ed-ket b { color: #FFFFFF; }
 .ed-tutup-btns { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-top: 6px; }
 .ed-tutup-btns .btn { height: 44px; }
+
+/* v3.10d · Simpan ke Laptop */
+.ed-tutup-btns { grid-template-columns: 1fr 1fr !important; }
+.ed-btn-lap { background: #FEF3C7; border: 1.5px solid var(--gold); color: var(--navy); font-weight: 700; }
+.ed-btn-buang { background: var(--bg2); border: 1.5px solid #FECACA; color: var(--danger); font-weight: 700; }
+.ed-file-lama { margin: 10px 0 0; }
