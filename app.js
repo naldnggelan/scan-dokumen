@@ -3111,6 +3111,7 @@
     $('#scr-edoc').classList.toggle('geser', ED.alat === 'geser');
     $('#scr-edoc').classList.toggle('mode-teks', ED.alat === 'teks');
     $('#ed-hint').classList.toggle('hidden', ED.alat !== 'teks' || !ada);
+    $('#scr-edoc').classList.toggle('mode-tangkap', ED.alat === 'tangkap'); $('#ed-hint-tk').classList.toggle('hidden', ED.alat !== 'tangkap' || !ada);   // v3.11
     $$('#scr-edoc [data-alat]').forEach(b => b.classList.toggle('aktif', b.dataset.alat === ED.alat));
     edokStatus();
   }
@@ -3234,6 +3235,7 @@
     const pg = e.target.closest('.ed-pg');
     if (ED.alat === 'geser') { e.preventDefault(); if (ED.edit) edSelesai(true); ED.geser = { x: e.clientX, y: e.clientY, sl: v.scrollLeft, st: v.scrollTop }; v.classList.add('menyeret'); return; }
     if (pg && ED.cur !== +pg.dataset.i) { ED.cur = +pg.dataset.i; edokStatus(); }
+    if (ED.alat === 'tangkap') { e.preventDefault(); if (ED.edit) edSelesai(true); if (pg) tkMulai(e, +pg.dataset.i); return; }   // v3.11
     const sg = e.target.closest('.ed-sgb');
     if (sg && pg) {   // tanda tangan: pilih, geser, ubah ukuran
       e.preventDefault(); if (ED.edit) edSelesai(true);
@@ -3254,6 +3256,7 @@
     }
   });
   document.addEventListener('pointermove', e => {
+    if (ED.tk) { tkGerak(e); return; }   // v3.11
     const g = ED.geser;
     if (g) { const v = $('#ed-view'); v.scrollLeft = g.sl - (e.clientX - g.x); v.scrollTop = g.st - (e.clientY - g.y); return; }
     const d = ED.seret; if (!d) return;
@@ -3266,6 +3269,7 @@
     Object.assign(d.box.style, { left: t.x * d.W + 'px', top: t.y * d.H + 'px', width: t.w * d.W + 'px', height: t.w * d.W / t.ar + 'px' });
   });
   document.addEventListener('pointerup', () => {
+    if (ED.tk) tkLepas();   // v3.11
     if (ED.geser) { ED.geser = null; $('#ed-view').classList.remove('menyeret'); }
     const d = ED.seret; ED.seret = null;
     if (d && d.gerak) { ED.undo.push(d.snap); edTandai(); }
@@ -3374,7 +3378,8 @@
   // --- tanda tangan langsung ---
   function edTtdPop(btn) {
     const list = ttdList(), pop = $('#ed-ttd-pop'), r = btn.getBoundingClientRect();
-    $('#ed-ttd-list').innerHTML = list.map(t => '<button class="tx-pop-item" data-act="edok-ttd-pick" data-id="' + esc(t.id) + '"><img src="' + t.data + '" alt="Tanda tangan tersimpan">' + (t.src === 'foto' ? '<span>Foto</span>' : '') + '</button>').join('') ||
+    $('#ed-ttd-list').innerHTML = (list.map(t => '<button class="tx-pop-item" data-act="edok-ttd-pick" data-id="' + esc(t.id) + '"><img src="' + t.data + '" alt="Tanda tangan tersimpan">' + (t.src === 'foto' ? '<span>Foto</span>' : '') + '</button>').join('') +
+      capList().map(t => '<div class="tx-pop-item ed-cap-it" data-act="edok-ttd-pick" data-id="' + esc(t.id) + '" role="button" tabindex="0" title="Gambar tangkapan"><img src="' + t.data + '" alt="Gambar tangkapan"><span>Tangkapan</span><button class="ed-cap-x" data-act="edok-cap-hapus" data-id="' + esc(t.id) + '" title="Hapus dari daftar" aria-label="Hapus dari daftar">×</button></div>').join('')) ||   // v3.11
       '<p class="muted small">Belum ada tanda tangan tersimpan. Buat baru atau ambil dari foto.</p>';
     pop.classList.remove('hidden');
     pop.style.top = (r.bottom + 8) + 'px'; pop.style.left = Math.max(12, Math.min(window.innerWidth - pop.offsetWidth - 12, r.left)) + 'px';
@@ -3392,6 +3397,116 @@
     ED.sigAktif = { i: i, si: p.ttd.length - 1 };
     edTandai(); edokOv(i);
   }
+
+  // ---------- v3.11 · TANGKAP GAMBAR (logo / cap / tanda tangan) — khusus laptop ----------
+  const LS_CAP = 'sd_cap', CAP_MAKS = 10;
+  function capList() { const a = readJSON(LS_CAP, {}); return (S.me && a[S.me.email]) || []; }
+  function capSimpan(list) {
+    if (!S.me) return false;
+    const a = readJSON(LS_CAP, {}); a[S.me.email] = list.slice(0, CAP_MAKS);
+    try { localStorage.setItem(LS_CAP, JSON.stringify(a)); return true; } catch (e) { toast('Memori browser penuh. Hapus gambar tangkapan lama dulu.', true); return false; }
+  }
+  function tkTitik(e, i) {   // posisi pointer → pecahan halaman (memperhitungkan Putar Tampilan)
+    const pin = edPgIn(i), r = pin.getBoundingClientRect(), W = pin.offsetWidth, H = pin.offsetHeight;
+    const v = edPutarVek(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2));
+    return { x: Math.max(0, Math.min(1, (v[0] + W / 2) / W)), y: Math.max(0, Math.min(1, (v[1] + H / 2) / H)), W: W, H: H };
+  }
+  function tkMulai(e, i) {
+    const pin = edPgIn(i); if (!pin) return;
+    const t = tkTitik(e, i), box = document.createElement('div');
+    box.className = 'ed-tk-box'; pin.querySelector('.ed-ov').appendChild(box);
+    ED.tk = { i: i, x0: t.x, y0: t.y, x1: t.x, y1: t.y, W: t.W, H: t.H, box: box };
+    tkGambarKotak();
+  }
+  function tkGambarKotak() {
+    const k = ED.tk, x = Math.min(k.x0, k.x1), y = Math.min(k.y0, k.y1);
+    Object.assign(k.box.style, { left: x * k.W + 'px', top: y * k.H + 'px', width: Math.abs(k.x1 - k.x0) * k.W + 'px', height: Math.abs(k.y1 - k.y0) * k.H + 'px' });
+  }
+  function tkGerak(e) { const k = ED.tk, t = tkTitik(e, k.i); k.x1 = t.x; k.y1 = t.y; tkGambarKotak(); }
+  function tkLepas() {
+    const k = ED.tk; ED.tk = null; if (!k) return;
+    const x = Math.min(k.x0, k.x1), y = Math.min(k.y0, k.y1), w = Math.abs(k.x1 - k.x0), h = Math.abs(k.y1 - k.y0);
+    if (w * k.W < 8 || h * k.H < 8) { k.box.remove(); return; }
+    k.box.classList.add('tetap');
+    tkAmbil(k.i, x, y, w, h, k.box);
+  }
+  async function tkAmbil(i, x, y, w, h, box) {
+    const p = S.pages[i]; if (!p) return;
+    busy('Menangkap gambar…');
+    try {
+      let c = null;
+      if (p.pdfHal && p.pdfHal.pdf) {   // PDF asli: ambil langsung dari vektor → tajam
+        try {
+          rapikanPdfHidup();
+          const page = await p.pdfHal.pdf.getPage(p.pdfHal.n), base = page.getViewport({ scale: 1 });
+          let s = Math.max(2, 1100 / Math.max(w * base.width, h * base.height));
+          s = Math.min(s, Math.sqrt(30e6 / (base.width * base.height)));
+          const vp = page.getViewport({ scale: s }), full = newCanvas(vp.width, vp.height), fx = full.getContext('2d');
+          fx.fillStyle = '#FFFFFF'; fx.fillRect(0, 0, full.width, full.height);
+          await page.render({ canvasContext: fx, viewport: vp }).promise;
+          c = tkPotong(full, x, y, w, h); full.width = full.height = 0;
+        } catch (e) { c = null; }
+      }
+      if (!c) { const full = await blobToCanvas(p.fullBlob); c = tkPotong(full, x, y, w, h); }
+      const m = 1100; if (Math.max(c.width, c.height) > m) c = downscale(c, m);
+      ED.tkHasil = { asli: c, data: '', ar: 1 };
+      $('#ed-tk-trans').checked = true;
+      tkOlah(); $('#ed-tk').classList.remove('hidden');
+    } catch (e) { toast('Gagal menangkap gambar.', true); }
+    finally { idle(); if (box) box.remove(); }
+  }
+  function tkPotong(src, x, y, w, h) {
+    const sx = Math.round(x * src.width), sy = Math.round(y * src.height), sw = Math.max(1, Math.round(w * src.width)), sh = Math.max(1, Math.round(h * src.height));
+    const c = newCanvas(sw, sh); c.getContext('2d').drawImage(src, sx, sy, sw, sh, 0, 0, sw, sh); return c;
+  }
+  function tkOlah() {   // transparan (latar putih dihapus) + rapikan tepi kosong
+    const H0 = ED.tkHasil, src = H0.asli, trans = $('#ed-tk-trans').checked;
+    const c = newCanvas(src.width, src.height), x = c.getContext('2d'); x.drawImage(src, 0, 0);
+    const d = x.getImageData(0, 0, c.width, c.height), a = d.data;
+    let x0 = c.width, y0 = c.height, x1 = -1, y1 = -1;
+    for (let j = 0, n = 0; j < c.height; j++) for (let k = 0; k < c.width; k++, n += 4) {
+      const mn = Math.min(a[n], a[n + 1], a[n + 2]);
+      if (trans) {
+        const al = mn >= 232 ? 0 : mn <= 180 ? 255 : Math.round((232 - mn) / 52 * 255);
+        if (al > 0 && al < 255) { const f = 255 / al; for (let q = 0; q < 3; q++) a[n + q] = Math.max(0, Math.min(255, Math.round(255 - (255 - a[n + q]) * f))); }
+        a[n + 3] = al;
+      }
+      if (mn < 232) { if (k < x0) x0 = k; if (k > x1) x1 = k; if (j < y0) y0 = j; if (j > y1) y1 = j; }
+    }
+    x.putImageData(d, 0, 0);
+    let out = c;
+    if (x1 >= x0 && y1 >= y0) { const pd = 4; x0 = Math.max(0, x0 - pd); y0 = Math.max(0, y0 - pd); x1 = Math.min(c.width - 1, x1 + pd); y1 = Math.min(c.height - 1, y1 + pd); out = tkPotong(c, x0 / c.width, y0 / c.height, (x1 - x0 + 1) / c.width, (y1 - y0 + 1) / c.height); }
+    H0.data = out.toDataURL('image/png'); H0.ar = out.width / out.height; H0.c = out;
+    $('#ed-tk-img').src = H0.data;
+  }
+  function tkTutup() { $('#ed-tk').classList.add('hidden'); ED.tkHasil = null; $('#ed-tk-img').removeAttribute('src'); }
+  Object.assign(ACT, {
+    'tk-batal': () => tkTutup(),
+    'tk-simpan': () => {
+      const h = ED.tkHasil; if (!h) return;
+      const list = capList();
+      if (list.length >= CAP_MAKS) { toast('Daftar tangkapan penuh (maks ' + CAP_MAKS + '). Hapus yang lama di menu Tanda Tangan.', true); return; }
+      list.unshift({ id: 'cap_' + Date.now().toString(36), data: h.data, ar: h.ar, src: 'tangkap' });
+      if (capSimpan(list)) { tkTutup(); toast('Tersimpan. Pakai lewat menu Tanda Tangan.'); }
+    },
+    'tk-salin': async () => {
+      const h = ED.tkHasil; if (!h) return;
+      try { const b = await canvasToBlob(h.c, 'image/png'); await navigator.clipboard.write([new ClipboardItem({ 'image/png': b })]); toast('Gambar disalin. Tempel dengan Ctrl+V.'); }
+      catch (e) { toast('Browser tidak mengizinkan menyalin gambar. Pakai Unduh PNG.', true); }
+    },
+    'tk-unduh': async () => { const h = ED.tkHasil; if (!h) return; const b = await canvasToBlob(h.c, 'image/png'); downloadBlob(b, 'Tangkapan_' + new Date().toISOString().slice(0, 10) + '.png'); },
+    'edok-cap-hapus': el => {
+      if (!confirm('Hapus gambar ini dari daftar?')) return;
+      capSimpan(capList().filter(t => t.id !== el.dataset.id));
+      const b = document.querySelector('[data-act="edok-ttd-menu"]'); if (b) edTtdPop(b);
+    }
+  });
+  document.addEventListener('change', e => { if (e.target.dataset.change === 'tk-trans' && ED.tkHasil) tkOlah(); });
+  document.addEventListener('keydown', e => {
+    if (S.screen !== 'edoc' || e.key !== 'Escape') return;
+    if (!$('#ed-tk').classList.contains('hidden')) { e.preventDefault(); tkTutup(); return; }
+    if (ED.alat === 'tangkap') { e.preventDefault(); ED.alat = 'pilih'; edokRender(); }
+  });
   // v3.10d · SIMPAN KE LAPTOP — menimpa file PDF yang dibuka dari laptop (File System Access API, Chrome/Edge)
   async function edokSimpanLaptop(laluTutup) {
     if (!S.pages.length) return false;
@@ -3446,7 +3561,7 @@
   }
   Object.assign(ACT, {
     'edok-ttd-menu': el => { if (ED.edit) edSelesai(true); if (!S.pages.length) return; if ($('#ed-ttd-pop').classList.contains('hidden')) edTtdPop(el); else edTtdTutup(); },
-    'edok-ttd-pick': el => { const sig = ttdList().find(t => t.id === el.dataset.id); edTtdTutup(); if (sig) edTambahTtd(sig); },
+    'edok-ttd-pick': el => { const sig = ttdList().find(t => t.id === el.dataset.id) || capList().find(t => t.id === el.dataset.id); edTtdTutup(); if (sig) edTambahTtd(sig); },
     'edok-ttd-baru': () => { edTtdTutup(); SIG.dariEdok = true; S.signPage = ED.cur; SIG.active = -1; openSignPad('add'); },
     'edok-ttd-del': el => { const p = S.pages[+el.dataset.i]; if (!p || !p.ttd) return; edSnap(+el.dataset.i); p.ttd.splice(+el.dataset.si, 1); if (!p.ttd.length) delete p.ttd; ED.sigAktif = null; edTandai(); edokOv(+el.dataset.i); },
     'edok-undo': () => {
