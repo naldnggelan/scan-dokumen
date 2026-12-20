@@ -148,7 +148,7 @@
     if (!$('#sheet').classList.contains('hidden')) { closeSheet(); }
     else if (!$('#busy').classList.contains('hidden')) { /* sedang proses: abaikan */ }
     else {
-      const back = { camera: 'cam-close', crop: 'crop-back', filter: 'filter-back', save: 'save-back', admin: 'admin-back', 'sign-pad': 'sign-pad-back', 'sign-place': 'sign-place-done', merge: 'merge-back', 'sig-cam': 'sigcam-close', 'sig-result': 'sigres-back', preview: 'pv-back', text: 'tx-back' }[S.screen];
+      const back = { camera: 'cam-close', crop: 'crop-back', filter: 'filter-back', save: 'save-back', admin: 'admin-back', 'sign-pad': 'sign-pad-back', 'sign-place': 'sign-place-done', merge: 'merge-back', 'sig-cam': 'sigcam-close', 'sig-result': 'sigres-back', preview: 'pv-back', text: 'tx-back', edoc: 'edok-tutup' }[S.screen];
       if (back) ACT[back]();
     }
     if (['home', 'login', 'loading'].indexOf(S.screen) === -1 && !S.histPushed) { history.pushState({ sd: 1 }, ''); S.histPushed = true; }
@@ -309,7 +309,7 @@
     } else { foto.classList.add('hidden'); $('#me-initial').classList.remove('hidden'); }
   }
   function setAdminBadge(n) { const b = $('#admin-badge'); b.textContent = n; b.classList.toggle('hidden', !n); }
-  function goHome() { show('home'); updateDraftBanner(); }
+  function goHome() { S.edok = false; S.dariEdok = false; show('home'); updateDraftBanner(); }
   function updateDraftBanner() {
     $('#draft-banner').classList.toggle('hidden', !S.pages.length);
     $('#draft-count').textContent = S.pages.length;
@@ -978,6 +978,7 @@
   // SIMPAN PDF
   // ============================================================
   function openSave() {
+    if (S.edok && isLaptop()) { edokTampil(); return; }   // v3.10: dibuka dari Edit Dokumen → kembali ke sana
     show('save');
     if (!S.saveFolder) S.saveFolder = saranFolder();
     renderFolderGrid();
@@ -1588,7 +1589,7 @@
     'filter-done': () => finishPage(),
 
     // simpan
-    'save-back': () => goHome(),
+    'save-back': () => { if (S.dariEdok && isLaptop()) { edokBuka(); return; } goHome(); },   // v3.10
     'page-menu': el => {
       const i = +el.dataset.i; S.menuPage = i;
       openSheet('Halaman ' + (i + 1), '<div class="sheet-list">' +
@@ -2914,9 +2915,9 @@
     }
     txRender();
   }
-  async function bukaEditTeks(i) {
+  async function bukaEditTeks(i, tanpaTeks) {   // v3.10: tanpaTeks = boleh dibuka hanya untuk tanda tangan
     const p = S.pages[i]; if (!p) return;
-    if (!isLaptop() || !(p.lapisTeks && p.lapisTeks.length)) { toast('Edit teks hanya untuk PDF asli, di laptop.', true); return; }
+    if (!isLaptop() || (!tanpaTeks && !(p.lapisTeks && p.lapisTeks.length))) { toast('Edit teks hanya untuk PDF asli, di laptop.', true); return; }
     TX.i = i; TX.items = JSON.parse(JSON.stringify(p.teks || [])); TX.undo = []; TX.edit = -1; TX.st = null; TX.bg = {};
     TX.ttd = (p.ttd || []).map(t => Object.assign({}, t)); TX.sigAktif = -1; txPopTutup();
     if (TX.url) URL.revokeObjectURL(TX.url);
@@ -2976,7 +2977,7 @@
     'tx-size': el => txUbahGaya(s => { s.fs = Math.max(4, Math.min(120, Math.round(s.fs * TX_PT) + (+el.dataset.d))) / TX_PT; }),
     'tx-bold': () => txUbahGaya(s => { s.bold = !s.bold; }),
     'tx-color': el => txUbahGaya(s => { s.color = el.dataset.color; }),
-    'tx-back': () => { txTutup(); show('save'); renderPages(); },
+    'tx-back': () => { txTutup(); if (edokKembali()) return; show('save'); renderPages(); },
     'tx-ttd-menu': () => { if ($('#tx-ttd-pop').classList.contains('hidden')) txPopBuka(); else txPopTutup(); },
     'tx-ttd-pick': el => { const sig = ttdList().find(t => t.id === el.dataset.id); txPopTutup(); if (sig) txTambahTtd(sig); },
     'tx-ttd-baru': () => { txPopTutup(); if (TX.edit >= 0) txSelesaiKetik(true); SIG.dariTeks = true; S.signPage = TX.i; SIG.active = -1; openSignPad('add'); },
@@ -2990,7 +2991,7 @@
         if (TX.ttd.length) p.ttd = TX.ttd; else delete p.ttd;   // v3.9f
         S.lastPdf = null;
       }
-      txTutup(); show('save'); renderPages(); renderSignCard();
+      txTutup(); if (!edokKembali()) { show('save'); renderPages(); renderSignCard(); }
       if (p && p.teks) toast('Perubahan teks disimpan di halaman ' + (TX.i + 1) + '.');
     }
   });
@@ -3045,6 +3046,187 @@
     if (e.target.closest && e.target.closest('#tx-ttd-foto')) { if (TX.edit >= 0) txSelesaiKetik(true); SIG.dariTeks = true; SCAN.home = false; S.signPage = TX.i; SIG.active = -1; setTimeout(txPopTutup, 0); return; }
     if (e.target.closest && !e.target.closest('#tx-ttd-pop') && !e.target.closest('#tx-ttd-btn')) txPopTutup();
   }, true);
+  // ============================================================
+  // v3.10 · EDIT DOKUMEN (laptop) — ruang kerja gaya Nitro: pita menu, daftar halaman, tampilan halaman, zoom
+  // Memakai fitur yang sudah ada (impor PDF, Edit Teks, tanda tangan, putar, edit tepi, layar Simpan).
+  // ============================================================
+  const ED = { zoom: 1, rot: 0, cur: 0, alat: 'pilih', tab: 'beranda', urls: new Map(), file: null, geser: null };
+  const ED_ZOOM = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
+  const ED_BASE = 820;   // lebar halaman (px) pada 100%
+  function edokBuka() {
+    if (!isLaptop()) return;
+    S.edok = true; S.dariEdok = false;
+    show('edoc');
+    $('#ed-user').textContent = (S.me && S.me.email) || '';
+    edokTab(ED.tab);
+    edokTampil();
+  }
+  function edokTampil() {
+    S.edok = true;
+    if (S.screen !== 'edoc') show('edoc');
+    if (ED.cur >= S.pages.length) ED.cur = Math.max(0, S.pages.length - 1);
+    edokRender();
+  }
+  function edokUrl(p) {
+    let u = ED.urls.get(p.id);
+    if (!u || u.blob !== p.fullBlob) { if (u) URL.revokeObjectURL(u.url); u = { blob: p.fullBlob, url: URL.createObjectURL(p.fullBlob) }; ED.urls.set(p.id, u); }
+    return u.url;
+  }
+  function edokBersihUrl() { const ids = new Set(S.pages.map(p => p.id)); ED.urls.forEach((u, id) => { if (!ids.has(id)) { URL.revokeObjectURL(u.url); ED.urls.delete(id); } }); }
+  function edokOverlay(p, W, H) {
+    const h = [];
+    (p.teks || []).forEach(t => { if (t.type === 'cover') h.push('<div class="ed-cv" style="left:' + t.x * W + 'px;top:' + t.y * H + 'px;width:' + t.w * W + 'px;height:' + t.h * H + 'px;background:' + t.bg + '"></div>'); });
+    (p.teks || []).forEach(t => {
+      if (t.type !== 'text' || !String(t.text || '').trim()) return;
+      const f = t.fs * W, top = t.bl != null ? t.bl * H - TX_BASE * f : t.y * H;
+      h.push('<div class="ed-tx" style="left:' + t.x * W + 'px;top:' + top + 'px;font:' + txFont(t.font === 'times', t.bold, f).replace(/"/g, '&quot;') + ';color:' + t.color + (t.sx && t.sx !== 1 ? ';transform:scaleX(' + t.sx + ')' : '') + '">' + esc(t.text) + '</div>');
+    });
+    (p.ttd || []).forEach(t => { const w = t.w * W; h.push('<img class="ed-sg" alt="" src="' + t.data + '" style="left:' + t.x * W + 'px;top:' + t.y * H + 'px;width:' + w + 'px;height:' + w / t.ar + 'px">'); });
+    return h.join('');
+  }
+  function edokRender() {
+    const ada = S.pages.length > 0, nama = ($('#file-name').value || '').trim();
+    $('#ed-title').textContent = (ada ? (nama || 'Dokumen') + '.pdf' : 'Edit Dokumen') + ' — Scan Dokumen';
+    $('#ed-empty').classList.toggle('hidden', ada);
+    $('#ed-pages').classList.toggle('hidden', !ada);
+    $('#scr-edoc').classList.toggle('kosong', !ada);
+    edokBersihUrl();
+    $('#ed-thumbs').innerHTML = S.pages.map((p, i) => '<button class="ed-th' + (i === ED.cur ? ' on' : '') + '" data-act="edok-pilih" data-i="' + i + '" title="Halaman ' + (i + 1) + '"><img src="' + p.thumbUrl + '" alt=""><span>' + (i + 1) + '</span></button>').join('');
+    const W = Math.round(ED_BASE * ED.zoom), miring = ED.rot % 180 !== 0;
+    $('#ed-pages').innerHTML = S.pages.map((p, i) => {
+      const H = Math.round(W * p.h / p.w), bw = miring ? H : W, bh = miring ? W : H;
+      return '<div class="ed-pg' + (i === ED.cur ? ' on' : '') + '" data-i="' + i + '" style="width:' + bw + 'px;height:' + bh + 'px">' +
+        '<div class="ed-pg-in" style="width:' + W + 'px;height:' + H + 'px;transform:translate(-50%,-50%) rotate(' + ED.rot + 'deg)"><img src="' + edokUrl(p) + '" alt="" draggable="false">' + edokOverlay(p, W, H) + '</div></div>';
+    }).join('');
+    $('#ed-zoom').textContent = Math.round(ED.zoom * 100) + '%';
+    $('#scr-edoc').classList.toggle('geser', ED.alat === 'geser');
+    $$('#scr-edoc [data-alat]').forEach(b => b.classList.toggle('aktif', b.dataset.alat === ED.alat));
+    edokStatus();
+  }
+  function edokStatus() {
+    const ada = S.pages.length > 0, p = S.pages[ED.cur];
+    $('#ed-hal').textContent = ada ? (ED.cur + 1) + ' dari ' + S.pages.length : '–';
+    $$('#scr-edoc [data-need]').forEach(b => {
+      let ok = ada;
+      if (b.dataset.need === 'teks') ok = ada && !!(p && p.lapisTeks && p.lapisTeks.length);
+      if (b.dataset.need === 'kiri') ok = ada && ED.cur > 0;
+      if (b.dataset.need === 'kanan') ok = ada && ED.cur < S.pages.length - 1;
+      if (b.dataset.need === 'pdf') ok = ada && !!(p && p.origin === 'pdf');
+      b.classList.toggle('mati', !ok); if (b.tagName === 'BUTTON') b.disabled = !ok;
+    });
+    $$('#ed-thumbs .ed-th').forEach((b, i) => b.classList.toggle('on', i === ED.cur));
+    $$('#ed-pages .ed-pg').forEach((b, i) => b.classList.toggle('on', i === ED.cur));
+  }
+  function edokKe(i, gulir) {
+    if (!S.pages.length) return;
+    ED.cur = Math.max(0, Math.min(S.pages.length - 1, i)); edokStatus();
+    if (gulir) { const el = $('#ed-pages .ed-pg[data-i="' + ED.cur + '"]'); if (el) el.scrollIntoView({ block: 'start' }); const th = $('#ed-thumbs .ed-th[data-i="' + ED.cur + '"]'); if (th) th.scrollIntoView({ block: 'nearest' }); }
+  }
+  function edokZoom(z) {
+    const v = $('#ed-view'), rel = v.scrollTop / Math.max(1, v.scrollHeight);
+    ED.zoom = Math.max(0.25, Math.min(4, z)); edokRender(); v.scrollTop = rel * v.scrollHeight;
+  }
+  function edokTab(t) {
+    ED.tab = t;
+    $$('#scr-edoc .ed-tab[data-t]').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+    $$('#ed-ribbon .ed-grp').forEach(g => g.classList.toggle('hidden', (' ' + g.dataset.tabs + ' ').indexOf(' ' + t + ' ') === -1));
+  }
+  function edokKembali() { if (S.edok && isLaptop()) { edokTampil(); return true; } return false; }
+  async function edokImpor(files, tambah) {
+    files = Array.from(files || []);
+    const pdfs = files.filter(f => /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name)), imgs = files.filter(f => /^image\//.test(f.type));
+    if (!tambah && S.pages.length && (pdfs.length || imgs.length)) { ED.file = files; edokKonfirmBuka(); return; }
+    S.edok = true;
+    for (const f of pdfs) await importPdf(f);
+    if (imgs.length) await handleGallery(imgs);
+    edokTampil();
+  }
+  function edokKonfirmBuka() {
+    openSheet('Buka dokumen lain?', '<p class="muted">Dokumen yang sedang dibuka (' + S.pages.length + ' halaman) belum disimpan. Tutup dokumen ini dan buka yang baru, atau tambahkan halamannya ke dokumen ini?</p>' +
+      '<div class="row gap10"><button class="btn btn-ghost grow" data-act="edok-file-tambah">Tambahkan</button><button class="btn btn-danger grow" data-act="edok-file-ganti">Tutup &amp; buka baru</button></div>');
+  }
+  function edokDaftarDok() {
+    const list = (S.docs || []).slice(0, 80);
+    openSheet('Buka dari Dokumen Saya', list.length ? '<div class="ed-doclist">' + list.map(d => '<button class="ed-doc" data-act="edok-doc" data-id="' + esc(d.id) + '"><b>' + esc(d.nama) + '</b><span>' + d.halaman + ' hlm · ' + esc(fmtDate(d.dibuat)) + ' · ' + esc(folderOf(d)) + '</span></button>').join('') + '</div>' : '<p class="muted">Belum ada dokumen tersimpan.</p>');
+  }
+  Object.assign(ACT, {
+    'edok-open': () => edokBuka(),
+    'edok-tutup': () => { S.edok = false; goHome(); },
+    'edok-tab': el => edokTab(el.dataset.t),
+    'edok-berkas': () => {
+      const ada = S.pages.length > 0;
+      openSheet('Berkas', '<div class="sheet-list">' +
+        '<label class="sheet-item">' + '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>' + '<span>Buka PDF dari komputer</span><input type="file" accept="application/pdf,.pdf" class="hidden" data-change="edok-buka"></label>' +
+        sheetItem('edok-dari-dok', 'Buka dari Dokumen Saya', icCloud(20)) +
+        sheetItem('edok-simpan', 'Simpan ke Drive', icCloud(20), { disabled: !ada }) +
+        sheetItem('edok-unduh', 'Unduh PDF', IC.down, { disabled: !ada }) +
+        sheetItem('edok-tutup-dok', 'Tutup dokumen', IC.trash, { disabled: !ada, danger: true }) + '</div>');
+    },
+    'edok-dari-dok': () => { closeSheet(); edokDaftarDok(); },
+    'edok-doc': el => { const d = (S.docs || []).find(x => x.id === el.dataset.id); closeSheet(); if (d) { S.edok = true; S.menuDoc = d; ACT['doc-edit'](); } },
+    'edok-file-tambah': () => { closeSheet(); const f = ED.file; ED.file = null; edokImpor(f, true); },
+    'edok-file-ganti': () => { closeSheet(); const f = ED.file; ED.file = null; bersihkanDraf(); ED.cur = 0; edokImpor(f, true); },
+    'edok-tutup-dok': () => {
+      openSheet('Tutup dokumen?', '<p class="muted">Perubahan yang belum disimpan akan hilang.</p><div class="row gap10"><button class="btn btn-ghost grow" data-act="sheet-close">Batal</button><button class="btn btn-danger grow" data-act="edok-tutup-ya">Tutup</button></div>');
+    },
+    'edok-tutup-ya': () => { closeSheet(); bersihkanDraf(); ED.cur = 0; edokTampil(); },
+    'edok-pilih': el => edokKe(+el.dataset.i, true),
+    'edok-prev': () => edokKe(ED.cur - 1, true),
+    'edok-next': () => edokKe(ED.cur + 1, true),
+    'edok-zoom': el => { const d = +el.dataset.d; let k = ED_ZOOM.findIndex(z => z >= ED.zoom - 1e-6); if (k < 0) k = ED_ZOOM.length - 1; if (d > 0) { if (ED_ZOOM[k] <= ED.zoom + 1e-6) k++; } else k--; edokZoom(ED_ZOOM[Math.max(0, Math.min(ED_ZOOM.length - 1, k))]); },
+    'edok-paslebar': () => { const v = $('#ed-view'), p = S.pages[ED.cur]; if (!p) return; const w = ED.rot % 180 ? p.h / p.w : 1; edokZoom((v.clientWidth - 56) / (ED_BASE * w)); },
+    'edok-pashal': () => { const v = $('#ed-view'), p = S.pages[ED.cur]; if (!p) return; const r = ED.rot % 180 ? p.w / p.h : p.h / p.w, rw = ED.rot % 180 ? p.h / p.w : 1; edokZoom(Math.min((v.clientHeight - 40) / (ED_BASE * r), (v.clientWidth - 56) / (ED_BASE * rw))); edokKe(ED.cur, true); },
+    'edok-putarview': () => { ED.rot = (ED.rot + 90) % 360; edokRender(); edokKe(ED.cur, true); },
+    'edok-alat': el => { ED.alat = el.dataset.alat; edokRender(); },
+    'edok-teks': () => { if (S.pages[ED.cur]) bukaEditTeks(ED.cur); },
+    'edok-ttd': async () => { if (!S.pages[ED.cur]) return; await bukaEditTeks(ED.cur, true); if (S.screen === 'text') requestAnimationFrame(() => txPopBuka()); },
+    'edok-tepi': () => { if (!S.pages[ED.cur]) return; S.menuPage = ED.cur; ACT['page-edit'](); },
+    'edok-hapus': () => {
+      if (!S.pages[ED.cur]) return;
+      openSheet('Hapus halaman ' + (ED.cur + 1) + '?', '<div class="row gap10"><button class="btn btn-ghost grow" data-act="sheet-close">Batal</button><button class="btn btn-danger grow" data-act="edok-hapus-ya">Hapus</button></div>');
+    },
+    'edok-hapus-ya': () => { closeSheet(); S.pages.splice(ED.cur, 1); S.lastPdf = null; updateDraftBanner(); if (ED.cur >= S.pages.length) ED.cur = Math.max(0, S.pages.length - 1); edokRender(); },
+    'edok-putar': async () => { if (!S.pages[ED.cur]) return; await putarHalaman(ED.cur); edokRender(); },
+    'edok-kiri': () => { const i = ED.cur; if (i < 1) return; const t = S.pages[i]; S.pages[i] = S.pages[i - 1]; S.pages[i - 1] = t; S.lastPdf = null; ED.cur = i - 1; edokRender(); },
+    'edok-kanan': () => { const i = ED.cur; if (i >= S.pages.length - 1) return; const t = S.pages[i]; S.pages[i] = S.pages[i + 1]; S.pages[i + 1] = t; S.lastPdf = null; ED.cur = i + 1; edokRender(); },
+    'edok-simpan': () => { closeSheet(); if (!S.pages.length) return; S.edok = false; S.dariEdok = true; openSave(); },
+    'edok-unduh': async () => {
+      closeSheet(); if (!S.pages.length) return;
+      try { const blob = await buildPdf(); idle(); downloadBlob(blob, currentFileName()); }
+      catch (e) { idle(); toast('Gagal menyusun PDF: ' + e.message, true); }
+    },
+    'edok-bagikan': () => shareLocal()
+  });
+  document.addEventListener('change', e => {
+    const k = e.target.dataset.change; if (k !== 'edok-buka' && k !== 'edok-gabung' && k !== 'edok-gambar') return;
+    const files = Array.from(e.target.files || []); e.target.value = '';
+    closeSheet();
+    if (files.length) edokImpor(files, k !== 'edok-buka');
+  });
+  // halaman aktif mengikuti gulir; klik halaman = pilih; alat Geser = seret untuk menggulir
+  document.addEventListener('scroll', e => {
+    if (e.target.id !== 'ed-view' || !S.pages.length) return;
+    const v = e.target, top = v.getBoundingClientRect().top + v.clientHeight * 0.3;
+    let n = 0; $$('#ed-pages .ed-pg').forEach((el, i) => { if (el.getBoundingClientRect().top <= top) n = i; });
+    if (n !== ED.cur) { ED.cur = n; edokStatus(); const th = $('#ed-thumbs .ed-th[data-i="' + n + '"]'); if (th) th.scrollIntoView({ block: 'nearest' }); }
+  }, true);
+  document.addEventListener('pointerdown', e => {
+    if (S.screen !== 'edoc' || !e.target.closest) return;
+    const v = e.target.closest('#ed-view'); if (!v) return;
+    const pg = e.target.closest('.ed-pg'); if (pg && ED.alat === 'pilih') { ED.cur = +pg.dataset.i; edokStatus(); }
+    if (ED.alat === 'geser') { e.preventDefault(); ED.geser = { x: e.clientX, y: e.clientY, sl: v.scrollLeft, st: v.scrollTop }; v.classList.add('menyeret'); }
+  });
+  document.addEventListener('pointermove', e => { const g = ED.geser; if (!g) return; const v = $('#ed-view'); v.scrollLeft = g.sl - (e.clientX - g.x); v.scrollTop = g.st - (e.clientY - g.y); });
+  document.addEventListener('pointerup', () => { if (ED.geser) { ED.geser = null; $('#ed-view').classList.remove('menyeret'); } });
+  // seret file PDF/gambar ke ruang kerja
+  ['dragover', 'drop'].forEach(t => document.addEventListener(t, e => {
+    if (S.screen !== 'edoc' || !e.target.closest || !e.target.closest('#ed-view, #ed-empty')) return;
+    e.preventDefault();
+    if (t === 'drop' && e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) edokImpor(e.dataTransfer.files, false);
+  }));
+  function edokMenu() { const m = $('#mi-edok'); if (m) m.classList.toggle('hidden', !isLaptop()); }   // menu hanya di laptop
+  edokMenu();
+  window.addEventListener('resize', () => { edokMenu(); if (S.screen === 'edoc' && !isLaptop()) { S.edok = false; goHome(); } });
 
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-act]');

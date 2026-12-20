@@ -685,3 +685,68 @@ html, body { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; text-siz
 .tx-sig-x { display: none; position: absolute; top: -30px; left: -4px; width: 22px; height: 22px; border-radius: 11px; border: 0; background: var(--danger); color: #FFFFFF; font-size: 14px; font-weight: 800; line-height: 22px; padding: 0; cursor: pointer; }
 .tx-sig-res { display: none; position: absolute; right: -9px; bottom: -9px; width: 16px; height: 16px; border-radius: 4px; background: var(--navy); border: 2px solid #FFFFFF; cursor: nwse-resize; }
 .tx-sig.on .tx-sig-x, .tx-sig.on .tx-sig-res, .tx-sig:hover .tx-sig-x, .tx-sig:hover .tx-sig-res { display: block; }
+
+/* v3.10 · EDIT DOKUMEN (laptop) */
+.edoc-screen { background: #9CA3AF; color: var(--text); }
+.edoc-screen.active { display: flex; flex-direction: column; height: 100dvh; max-width: none !important; margin: 0 !important; padding: 0 !important; }
+.ed-top { height: 40px; flex-shrink: 0; background: var(--navy); color: #FFFFFF; display: flex; align-items: center; gap: 12px; padding: 0 12px; font-size: 13px; }
+.ed-home { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; color: #E2E8F0; font: inherit; cursor: pointer; padding: 6px 8px; border-radius: 8px; }
+.ed-home:hover { background: rgba(255, 255, 255, 0.12); }
+.ed-title { flex: 1; text-align: center; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ed-user { font-size: 12px; color: #BFD3EA; }
+.ed-tabs { flex-shrink: 0; display: flex; align-items: flex-end; gap: 2px; background: #F8FAFC; border-bottom: 1px solid #E2E8F0; padding: 0 8px; height: 38px; }
+.ed-tab { border: 1px solid transparent; border-bottom: 0; background: none; font: inherit; font-size: 13px; font-weight: 500; color: #334155; padding: 9px 16px; border-radius: 6px 6px 0 0; cursor: pointer; }
+.ed-tab.on { background: #FFFFFF; border-color: #E2E8F0; color: var(--navy); font-weight: 700; margin-bottom: -1px; }
+.ed-tab.ed-berkas { background: var(--gold); color: var(--navy); font-weight: 700; margin-right: 6px; }
+.ed-ribbon { flex-shrink: 0; display: flex; background: #FFFFFF; border-bottom: 1px solid #CBD5E1; min-height: 98px; padding-top: 6px; box-sizing: border-box; overflow-x: auto; }
+.ed-grp { display: flex; flex-direction: column; border-right: 1px solid #E2E8F0; padding: 0 8px; }
+.ed-grp-in { display: flex; align-items: flex-start; gap: 2px; flex: 1; }
+.ed-grp-n { font-size: 11px; color: #64748B; text-align: center; padding: 2px 0 4px; }
+.ed-tool { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 56px; padding: 6px 8px; border-radius: 8px; border: 1px solid transparent; background: none; color: var(--navy); font: inherit; cursor: pointer; }
+.ed-tool span { font-size: 11.5px; line-height: 1.15; text-align: center; color: #0F172A; }
+.ed-tool:hover { background: #EEF4FB; }
+.ed-tool.aktif { background: #FEF3C7; border-color: var(--gold); }
+.ed-tool.mati, .ed-mini.mati { color: #B6C2D2; pointer-events: none; }
+.ed-tool.mati.aktif { background: none; border-color: transparent; }
+.ed-tool.mati span, .ed-mini.mati span { color: #94A3B8; }
+.ed-col { display: flex; flex-direction: column; gap: 1px; padding-top: 2px; }
+.ed-mini { display: flex; align-items: center; gap: 6px; border: 0; background: none; font: inherit; font-size: 12px; color: var(--navy); padding: 3px 6px; border-radius: 6px; cursor: pointer; }
+.ed-mini span { color: #0F172A; }
+.ed-mini:hover { background: #EEF4FB; }
+.ed-body { flex: 1; min-height: 0; display: flex; }
+.ed-thumbs { width: 140px; flex-shrink: 0; background: #F1F5F9; border-right: 1px solid #E2E8F0; overflow-y: auto; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 14px 0; }
+.edoc-screen.kosong .ed-thumbs { width: 34px; background: #FFFFFF; }
+.ed-th { border: 0; background: none; display: flex; flex-direction: column; align-items: center; gap: 4px; font: inherit; font-size: 11px; color: #64748B; cursor: pointer; }
+.ed-th img { width: 96px; background: #FFFFFF; border: 1px solid #CBD5E1; display: block; }
+.ed-th.on img { outline: 2px solid var(--gold); outline-offset: 1px; }
+.ed-view { flex: 1; min-width: 0; overflow: auto; position: relative; }
+.edoc-screen.geser .ed-view { cursor: grab; }
+.ed-view.menyeret { cursor: grabbing; user-select: none; }
+.ed-pages { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 18px 28px 40px; min-width: max-content; }
+.ed-pg { position: relative; flex-shrink: 0; }
+.ed-pg-in { position: absolute; left: 50%; top: 50%; background: #FFFFFF; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25); overflow: hidden; }
+.ed-pg.on .ed-pg-in { box-shadow: 0 0 0 2px var(--gold), 0 6px 18px rgba(0, 0, 0, 0.25); }
+.ed-pg-in img { display: block; width: 100%; height: 100%; user-select: none; pointer-events: none; }
+.ed-cv, .ed-tx, .ed-sg { position: absolute; pointer-events: none; }
+.ed-tx { line-height: 1; white-space: pre; transform-origin: 0 0; }
+.ed-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+.ed-card { width: 520px; max-width: calc(100% - 40px); background: #FFFFFF; border-radius: 18px; padding: 32px; text-align: center; box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25); box-sizing: border-box; }
+.ed-card-ic { width: 64px; height: 64px; margin: 0 auto 16px; border-radius: 16px; background: #EEF4FB; color: var(--navy); display: flex; align-items: center; justify-content: center; }
+.ed-card b { font-size: 20px; font-weight: 800; }
+.ed-card p { font-size: 13.5px; color: var(--muted); margin: 6px 0 0; line-height: 1.5; }
+.ed-card-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 22px; }
+.ed-card-btns .btn { height: 46px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; cursor: pointer; }
+.ed-drop { margin-top: 16px; border: 2px dashed #CBD5E1; border-radius: 12px; padding: 14px; font-size: 12.5px; color: #94A3B8; }
+.ed-status { height: 32px; flex-shrink: 0; background: var(--navy); color: #FFFFFF; display: flex; align-items: center; justify-content: center; gap: 14px; font-size: 12.5px; position: relative; }
+.ed-status button { border: 0; background: none; color: #FFFFFF; cursor: pointer; display: inline-flex; padding: 4px; border-radius: 6px; }
+.ed-status button:hover { background: rgba(255, 255, 255, 0.14); }
+.ed-zoombar { position: absolute; right: 16px; display: flex; align-items: center; gap: 8px; }
+.ed-doclist { display: flex; flex-direction: column; gap: 6px; max-height: 60vh; overflow: auto; }
+.ed-doc { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; border: 1px solid var(--line2); background: var(--bg2); border-radius: 12px; padding: 10px 14px; font: inherit; color: var(--text); cursor: pointer; }
+.ed-doc:hover { border-color: var(--navy); }
+.ed-doc b { font-size: 14px; }
+.ed-doc span { font-size: 12px; color: var(--muted); }
+@media (min-width: 1024px) {   /* urutan panel kiri laptop: Impor PDF, Edit Dokumen, Gabung, Scan TTD, Pengguna */
+  #scr-home .menu-grid [data-act="merge-open"], #scr-home .menu-grid [data-act="sigscan-home"], #scr-home .menu-grid #btn-admin { order: 2; }
+  #scr-home .menu-grid #mi-edok { order: 1; }
+}
