@@ -2643,9 +2643,10 @@
     if (DSK.sel && !S.docs.some(x => x.id === DSK.sel)) {   // v3.9e: dokumen terpilih sudah dihapus → kosongkan panel pratinjau
       DSK.sel = null; DSK.seq++;
       $('#dsk-pv-name').textContent = ''; $('#dsk-pv-info').textContent = ''; $('#dsk-pv-btns').classList.add('hidden');
-      $('#dsk-pv-box').innerHTML = '<span class="dsk-pv-empty">Klik dokumen di tabel untuk melihat pratinjau</span>';
+      $('#dsk-pv-box').innerHTML = '<span class="dsk-pv-empty">Klik kartu dokumen untuk melihat pratinjau</span>';
     }
     $('#dsk-name').textContent = $('#me-nama').textContent;
+    dskKartu(list);   // v3.12: kartu galeri
     const head = '<div class="dsk-row kepala"><div>NAMA DOKUMEN</div><div>FOLDER</div><div>HALAMAN</div><div>UKURAN</div><div>TANGGAL</div><div>LOKASI</div><div>AKSI</div></div>';
     if (!list.length) { box.innerHTML = head + '<div class="dsk-empty">' + (S.docs.length ? 'Tidak ada dokumen yang cocok.' : 'Belum ada dokumen. Mulai dari menu <b>Galeri</b> atau <b>Impor PDF</b> di samping.') + '</div>'; return; }
     const tb = (a, t) => '<button data-act="' + a + '" title="' + t + '" aria-label="' + t + '">' + DSK_IC[a === 'dsk-view' ? 'eye' : a === 'dsk-edit' ? 'edit' : a === 'dsk-down' ? 'down' : 'more'] + '</button>';
@@ -2662,6 +2663,7 @@
     const seq = ++DSK.seq;
     DSK.sel = d.id; S.menuDoc = d;
     $$('#dsk-table .dsk-row[data-id]').forEach(r => r.classList.toggle('on', r.dataset.id === d.id));
+    $$('#dsk-cards .dsk-card[data-id]').forEach(r => r.classList.toggle('on', r.dataset.id === d.id));   // v3.12
     $('#dsk-pv-name').textContent = d.nama;
     $('#dsk-pv-info').textContent = d.halaman + ' halaman · ' + fmtSize(d.ukuranKb) + ' · ' + folderOf(d) + ' · ' + (d.lokasi === 'drive' ? 'Google Drive Anda' : 'Arsip aplikasi');
     $('#dsk-pv-btns').classList.remove('hidden');
@@ -2678,9 +2680,80 @@
       const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
       await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
       pdf.destroy();
+      dskThumbDari(d.id, c);   // v3.12: simpan gambar kecil untuk kartu
       if (seq !== DSK.seq) return;
       box.innerHTML = ''; box.appendChild(c);
     } catch (e) { if (seq === DSK.seq) box.innerHTML = '<span class="dsk-pv-empty">Pratinjau tidak bisa dimuat.</span>'; }
+  }
+
+  // ---------- v3.12 · BERANDA LAPTOP GAYA "KARTU GALERI" ----------
+  const LS_THUMB = 'sd_thumbs', THUMB_MAKS = 80;
+  let THUMBS = null;
+  function thumbs() { if (!THUMBS) THUMBS = readJSON(LS_THUMB, {}); return THUMBS; }
+  function thumbSimpan() {
+    const t = thumbs(), k = Object.keys(t);
+    if (k.length > THUMB_MAKS) k.sort((a, b) => (t[a].t || 0) - (t[b].t || 0)).slice(0, k.length - THUMB_MAKS).forEach(x => delete t[x]);
+    try { localStorage.setItem(LS_THUMB, JSON.stringify(t)); } catch (e) { const ks = Object.keys(t); ks.slice(0, Math.ceil(ks.length / 2)).forEach(x => delete t[x]); try { localStorage.setItem(LS_THUMB, JSON.stringify(t)); } catch (e2) { /* abaikan */ } }
+  }
+  function dskThumbDari(id, src) {
+    try {
+      const w = 240, h = Math.round(src.height * w / src.width), c = newCanvas(w, h), x = c.getContext('2d');
+      x.fillStyle = '#FFFFFF'; x.fillRect(0, 0, w, h); x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, w, h);
+      thumbs()[id] = { u: c.toDataURL('image/jpeg', 0.72), t: Date.now() }; thumbSimpan();
+      const im = document.querySelector('#dsk-cards .dsk-card[data-id="' + CSS.escape(id) + '"] .dc-pg');
+      if (im) im.outerHTML = '<img class="dc-pg" src="' + thumbs()[id].u + '" alt="">';
+    } catch (e) { /* abaikan */ }
+  }
+  const FOLDER_WARNA = { Surat: 'biru', KTP: 'emas', Nota: 'hijau' };
+  function dskKartu(list) {
+    const box = $('#dsk-cards'); if (!box) return;
+    const now = new Date(), hal = S.docs.reduce((a, d) => a + (Number(d.halaman) || 0), 0);
+    const bln = S.docs.filter(d => { const t = new Date(d.dibuat); return t.getFullYear() === now.getFullYear() && t.getMonth() === now.getMonth(); }).length;
+    $('#dsk-ring').textContent = S.docs.length + ' dokumen · ' + hal + ' halaman · ' + bln + ' bulan ini';
+    const ds = $('#dsk-search'); if (ds && document.activeElement !== ds && ds.value !== S.docQuery) ds.value = S.docQuery;
+    if (!list.length) { box.innerHTML = '<div class="dsk-empty dc-kosong">' + (S.docs.length ? 'Tidak ada dokumen yang cocok.' : 'Belum ada dokumen. Mulai dari <b>Impor PDF</b> atau <b>Galeri</b>.') + '</div>'; return; }
+    const th = thumbs();
+    box.innerHTML = list.map(d => {
+      const f = folderOf(d), tb = th[d.id];
+      return '<button class="dsk-card' + (d.id === DSK.sel ? ' on' : '') + '" data-act="dsk-pick" data-id="' + esc(d.id) + '" title="' + esc(d.nama) + '">' +
+        '<span class="dc-img">' + (tb ? '<img class="dc-pg" src="' + tb.u + '" alt="">' : '<span class="dc-pg dc-kosong-pg"><i></i><i></i><i></i><i></i><b>PDF</b></span>') +
+        '<span class="dc-tag ' + (FOLDER_WARNA[f] || 'abu') + '">' + esc(f) + '</span>' +
+        (d.lokasi === 'drive' ? '<span class="dc-loc" title="Google Drive Anda">' + icCloud(13) + '</span>' : '<span class="dc-loc arsip" title="Arsip aplikasi">A</span>') + '</span>' +
+        '<span class="dc-nm">' + esc(d.nama.replace(/\.pdf$/i, '')) + '</span>' +
+        '<span class="dc-sub">' + d.halaman + ' hlm · ' + fmtSize(d.ukuranKb) + ' · ' + esc(fmtDate(d.dibuat)) + '</span></button>';
+    }).join('');
+    dskIsiThumb(list);
+  }
+  // Isi gambar kecil di latar: hanya dokumen Drive yang sudah ada di memori atau saat izin Drive masih aktif (tanpa jendela izin).
+  let THUMB_JALAN = false;
+  function dskIsiThumb(list) {
+    if (THUMB_JALAN || !isLaptop()) return;
+    const antre = list.filter(d => !thumbs()[d.id] && d.lokasi === 'drive' && (PDF_CACHE.has(d.driveId) || driveTokenValid())).slice(0, 12);
+    if (!antre.length) return;
+    THUMB_JALAN = true;
+    const nanti = fn => window.requestIdleCallback ? window.requestIdleCallback(fn, { timeout: 2500 }) : setTimeout(fn, 800);
+    nanti(async () => {
+      try {
+        for (const d of antre) {
+          if (thumbs()[d.id] || S.screen !== 'home') continue;
+          let blob = PDF_CACHE.get(d.driveId);
+          if (!blob) {
+            if (!driveTokenValid()) break;
+            const r = await gfetch(DRIVE_API + '/' + encodeURIComponent(d.driveId) + '?alt=media').catch(() => null);
+            if (!r || !r.ok) continue;
+            blob = new Blob([await r.blob()], { type: 'application/pdf' }); simpanCache(d.driveId, blob);
+          }
+          if (!window.pdfjsLib) await loadScript(PDFJS_URL);
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
+          const pdf = await window.pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
+          const pg = await pdf.getPage(1), v1 = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: 480 / v1.width });
+          const c = newCanvas(vp.width, vp.height), x = c.getContext('2d'); x.fillStyle = '#FFFFFF'; x.fillRect(0, 0, c.width, c.height);
+          await pg.render({ canvasContext: x, viewport: vp }).promise; pdf.destroy();
+          dskThumbDari(d.id, c); c.width = c.height = 0;
+        }
+      } catch (e) { /* lewati */ }
+      finally { THUMB_JALAN = false; }
+    });
   }
   function dskDoc(el) { const r = el.closest('[data-id]'); return r ? S.docs.find(x => x.id === r.dataset.id) : null; }
   Object.assign(ACT, {
