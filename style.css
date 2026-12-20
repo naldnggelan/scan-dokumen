@@ -899,3 +899,21 @@ html, body { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; text-siz
   .dsk-pv-btns .btn-ghost { background: #F1F5F9; border-color: transparent; }
   #scr-home .app-footer { grid-row: 3; border-top: 0; }
 }
+
+/* ============================================================
+   v3.13 · SPLASH HP "PINDAI CAHAYA" (laptop tidak berubah)
+   ============================================================ */
+.sp-hp { display: none; }
+@media (max-width: 1023px) {
+  #scr-loading > .logo-box, #scr-loading > .spinner { display: none; }
+  #scr-loading .sp-hp { display: flex; position: fixed; inset: 0; z-index: 2; flex-direction: column; align-items: center; justify-content: center; background: radial-gradient(circle at 50% 40%, #155E9C 0%, #0B3B6F 60%, #082B52 100%); }
+  .sp-isi { display: flex; flex-direction: column; align-items: center; margin-top: -40px; }
+  .sp-logo { position: relative; width: 112px; height: 112px; border-radius: 28px; background: #FFFFFF; border: 3px solid #F2B705; box-sizing: border-box; display: flex; align-items: center; justify-content: center; overflow: hidden; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.3); animation: sp-pop 0.7s cubic-bezier(0.3, 1.4, 0.5, 1) both; }
+  .sp-garis { position: absolute; left: -10%; width: 120%; height: 6px; top: -6%; background: linear-gradient(90deg, transparent, #F2B705, transparent); box-shadow: 0 0 18px 6px rgba(242, 183, 5, 0.55); animation: sp-pindai 2.2s 0.5s ease-in-out infinite; }
+  .sp-nama { color: #FFFFFF; font-size: 30px; font-weight: 800; letter-spacing: -0.3px; margin-top: 28px; animation: sp-naik 0.6s 0.45s both; }
+  .sp-foot { position: absolute; bottom: calc(28px + env(safe-area-inset-bottom, 0px)); left: 0; right: 0; text-align: center; color: #7EA3CC; font-size: 11px; animation: sp-naik 0.6s 0.7s both; }
+}
+@keyframes sp-pop { 0% { transform: scale(0.6); opacity: 0; } 70% { transform: scale(1.06); opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
+@keyframes sp-pindai { 0% { top: -6%; } 50% { top: 100%; } 100% { top: -6%; } }
+@keyframes sp-naik { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .sp-logo, .sp-nama, .sp-foot { animation: none; } .sp-garis { animation: none; top: 47%; } }
