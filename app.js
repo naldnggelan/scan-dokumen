@@ -281,7 +281,7 @@
     if (d.status === 'menunggu') { showLogin('wait'); $('#wait-email').textContent = d.me.email; return; }
     showLogin('rejected');
     $('#rej-title').textContent = d.status === 'ditolak' ? 'Pendaftaran tidak disetujui' : 'Akun dinonaktifkan';
-    $('#rej-text').textContent = 'Akun ' + d.me.email + ' tidak bisa masuk. Hubungi admin bila ada pertanyaan.';
+    $('#rej-text').textContent = 'Akun ' + d.me.email + ' tidak bisa masuk. Hubungi App Developer bila ada pertanyaan.';
   }
 
   // ============================================================

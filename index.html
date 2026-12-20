@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=317">
+<link rel="stylesheet" href="style.css?v=318">
 </head>
 <body>
 
@@ -63,20 +63,20 @@
   <div class="login-box">
     <div id="login-state-default" class="login-card">
       <h2 class="card-title">Masuk ke akun Anda</h2>
-      <p class="muted small">Gunakan akun Google. Pengguna baru akan diverifikasi oleh admin terlebih dahulu.</p>
+      <p class="muted small">Gunakan akun Google. Pengguna baru akan diverifikasi oleh App Developer terlebih dahulu.</p>
       <div id="g-btn" class="g-btn"></div>
     </div>
     <div id="login-state-wait" class="state-card hidden">
       <div class="state-icon wait"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
       <h2>Menunggu persetujuan</h2>
-      <p class="muted">Pendaftaran <b id="wait-email"></b> sudah kami terima. Admin akan memeriksa akun Anda. Anda akan mendapat email setelah disetujui.</p>
+      <p class="muted">Pendaftaran <b id="wait-email"></b> sudah kami terima. App Developer akan memeriksa akun Anda. Anda akan mendapat email setelah disetujui.</p>
       <p class="muted small">Sudah disetujui? Masuk lagi dengan Google:</p>
       <div id="g-btn-2" class="g-btn"></div>
     </div>
     <div id="login-state-rejected" class="state-card hidden">
       <div class="state-icon bad"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 8l8 8M16 8l-8 8"/></svg></div>
       <h2 id="rej-title">Akun tidak aktif</h2>
-      <p class="muted" id="rej-text">Hubungi admin bila ada pertanyaan.</p>
+      <p class="muted" id="rej-text">Hubungi App Developer bila ada pertanyaan.</p>
       <button class="btn btn-ghost" data-act="login-reset">Masuk dengan akun lain</button>
     </div>
     <p id="login-error" class="error-text hidden" role="alert"></p>
@@ -715,6 +715,6 @@
 <script src="config.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="app.js?v=317"></script>
+<script src="app.js?v=318"></script>
 </body>
 </html>
