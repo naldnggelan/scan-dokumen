@@ -1161,3 +1161,31 @@ html, body { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; text-siz
   #scr-login > .app-footer { display: block; position: fixed; left: 0; right: 0; bottom: 18px; text-align: center; color: #CBD5E1; }
 }
 @media (prefers-reduced-motion: reduce) { #scr-login .lg-kartu, #scr-login .lg-kartu::before, #scr-login .lg-kartu::after { animation: none !important; } }
+
+/* ============================================================
+   v3.20 · MODE OFFLINE — tanda Offline + antrean Drive (HP & laptop)
+   ============================================================ */
+.net-pill { position: fixed; bottom: calc(100px + var(--safe-b, 0px)); left: 50%; transform: translateX(-50%); z-index: 34; display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: 20px; background: #1E293B; color: #FDE68A; font-size: 12.5px; font-weight: 700; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25); pointer-events: none; white-space: nowrap; }
+.net-pill i { width: 8px; height: 8px; border-radius: 50%; background: #F59E0B; animation: net-kedip 1.6s ease-in-out infinite; }
+@keyframes net-kedip { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+.antre-pill { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(100px + var(--safe-b, 0px)); z-index: 35; width: min(440px, calc(100% - 24px)); display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 10px; border-radius: 16px; background: #FFFFFF; color: #0F172A; border: 1px solid #FDE68A; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.22); box-sizing: border-box; animation: antre-masuk 0.35s ease-out both; }
+@keyframes antre-masuk { from { opacity: 0; transform: translate(-50%, 12px); } to { opacity: 1; transform: translate(-50%, 0); } }
+.antre-buka { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; background: none; border: 0; padding: 0; font: inherit; font-size: 13.5px; font-weight: 700; color: inherit; text-align: left; cursor: pointer; }
+.antre-buka #antre-teks { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.antre-ic { width: 34px; height: 34px; border-radius: 10px; background: #FEF3C7; color: #B45309; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.antre-kirim { height: 36px; padding: 0 14px; border-radius: 10px; border: 0; background: var(--navy, #0B3B6F); color: #FFFFFF; font-weight: 700; font-size: 13px; cursor: pointer; white-space: nowrap; flex-shrink: 0; }
+.antre-kirim:disabled { background: #E2E8F0; color: #64748B; cursor: default; }
+.antre-list { display: flex; flex-direction: column; gap: 8px; margin: 12px 0 16px; max-height: 50vh; overflow: auto; }
+.antre-row { display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 12px; background: var(--bg2, #F8FAFC); }
+.antre-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.antre-info b { font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.antre-info span { font-size: 11.5px; color: var(--text2, #64748B); }
+.antre-row .antre-hapus.yakin { background: #FEE2E2; color: #DC2626; }
+.net-pill:not(.hidden) ~ .antre-pill { bottom: calc(142px + var(--safe-b, 0px)); }
+@media (min-width: 1024px) {
+  .net-pill { top: 14px; bottom: auto; }
+  .net-pill:not(.hidden) ~ .antre-pill { bottom: 24px; }
+  .antre-pill { left: auto; right: 24px; bottom: 24px; transform: none; width: 420px; animation-name: antre-masuk-lap; }
+  @keyframes antre-masuk-lap { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+}
+@media (prefers-reduced-motion: reduce) { .net-pill i, .antre-pill { animation: none; } }

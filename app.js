@@ -138,6 +138,7 @@
     $$('.screen').forEach(s => s.classList.remove('active'));
     $('#scr-' + name).classList.add('active');
     S.screen = name;
+    try { tampilAntre(); tampilNet(); } catch (e) { /* v3.20: belum siap */ }
     window.scrollTo(0, 0);
     if (name !== 'home' && name !== 'login' && name !== 'loading' && !S.histPushed) {
       history.pushState({ sd: 1 }, ''); S.histPushed = true;
@@ -159,6 +160,7 @@
   // API
   // ============================================================
   async function api(action, data) {
+    if (navigator.onLine === false) return { success: false, offline: true, message: 'Anda sedang offline. Sambungkan internet lalu coba lagi.' };   // v3.20
     let res;
     try {
       const r = await fetch(CFG.GAS_URL, {
@@ -254,6 +256,7 @@
 
   let gisReady = false;
   async function initGoogle() {
+    if (navigator.onLine === false) { loginError('Anda sedang offline. Masuk pertama kali butuh internet — sambungkan lalu muat ulang.'); return; }   // v3.20
     if (!S.clientId) {
       if (CFG.GAS_URL && !/GANTI|XXXX/.test(CFG.GAS_URL)) loginError('Login Google belum disiapkan admin (GOOGLE_CLIENT_ID kosong) atau server tidak bisa dihubungi.');
       return;
@@ -295,6 +298,7 @@
     $('#hp-bell').classList.toggle('hidden', S.me.peran !== 'admin');   // v3.14
     setAdminBadge(data.menunggu || 0);
     goHome();
+    segarkanAntre();   // v3.20
     if (docs) { S.docs = docs; renderDocs(); } else loadDocs();
   }
   function setMeUI() {
@@ -323,6 +327,7 @@
   }
 
   async function loadDocs() {
+    if (navigator.onLine === false) { renderDocs(); toast('Offline — menampilkan daftar dokumen terakhir di perangkat.'); return; }   // v3.20
     $('#doc-list').innerHTML = '<div class="empty"><div class="spinner" style="margin:0 auto"></div></div>';
     const r = await api('app.boot', { _fresh: true });     // 1 panggilan: daftar segar + jumlah pendaftar
     if (r.success && r.data && r.data.docs) {
@@ -1047,7 +1052,8 @@
     }
 
     let worker = null;
-    if (S.ocr) {
+    if (S.ocr && navigator.onLine === false) toast('Offline: PDF dibuat tanpa OCR (pengenal teks butuh internet).');   // v3.20
+    if (S.ocr && navigator.onLine !== false) {
       busy('Menyiapkan pengenal teks…', 2);
       if (!window.Tesseract) await loadScript(TESSERACT_URL);
       worker = await window.Tesseract.createWorker('ind+eng', 1, {
@@ -1216,6 +1222,7 @@
   /** v3.2: PDF disimpan langsung ke Google Drive milik pengguna; server hanya mencatat. */
   async function savePdf() {
     if (!S.pages.length) { toast('Belum ada halaman.', true); return; }
+    if (navigator.onLine === false) { await simpanOffline(); return; }   // v3.20: offline → antrean Drive
     if (!driveTokenValid()) {                          // izin diminta langsung dari klik (jendela Google)
       if (!driveInfo()) { S.afterDrive = null; openDriveIntro(); return; }   // pertama kali: penjelasan dulu
       try { await driveRequestToken(); } catch (e) { toast(e.message, true); return; }
@@ -1235,6 +1242,7 @@
       busy('Mengunggah ke Google Drive Anda…', 0);
       f = await driveUpload(blob, nama, folder, p => busy('Mengunggah ke Google Drive Anda…', Math.round(p * 100)));
     } catch (e) {
+      if (jaringanPutus(e)) { await simpanOffline(blob); return; }   // v3.20: koneksi putus → antrean Drive
       idle(); toast(e.message + ' — PDF masih ada di HP, tekan tombol bagikan untuk menyimpan.', true); return;
     }
     const halaman = S.pages.length;
@@ -1303,6 +1311,7 @@
   /** Minta token Drive. HARUS dipanggil langsung dari klik pengguna (membuka jendela Google). */
   function driveRequestToken() {
     return new Promise((resolve, reject) => {
+      if (navigator.onLine === false) { reject(new Error('Anda sedang offline. Sambungkan internet lalu coba lagi.')); return; }   // v3.20
       const c = driveClient();
       if (!c) { reject(new Error('Layanan Google belum termuat. Periksa internet lalu coba lagi.')); return; }
       DRV.pending = { resolve: resolve, reject: reject };
@@ -1393,6 +1402,11 @@
   async function fetchDriveBlob(d) {
     const ada = PDF_CACHE.get(d.driveId);           // v3.6: tidak perlu unduh ulang
     if (ada) return { blob: ada, nama: d.nama };
+    if (navigator.onLine === false || driveTokenValid()) {   // v3.20: salinan di perangkat (tanpa membuka jendela Google)
+      const loc = await pdfPerangkat(d.driveId);
+      if (loc) { PDF_CACHE.set(d.driveId, loc); return { blob: loc, nama: d.nama }; }
+      if (navigator.onLine === false) { toast('Anda sedang offline dan dokumen ini belum tersimpan di perangkat. Buka lagi saat online.', true); return null; }
+    }
     const tok = ensureDriveToken();                 // dipanggil langsung dari klik
     busy('Mengambil dokumen dari Google Drive…');
     try {
@@ -2039,6 +2053,11 @@
   }
   async function ambilBytesDok(d) {
     if (d.lokasi === 'drive' && PDF_CACHE.has(d.driveId)) return new Uint8Array(await PDF_CACHE.get(d.driveId).arrayBuffer());   // v3.6
+    if (d.lokasi === 'drive') {   // v3.20: salinan di perangkat
+      const loc = await pdfPerangkat(d.driveId);
+      if (loc) return new Uint8Array(await loc.arrayBuffer());
+      if (navigator.onLine === false) throw new Error(d.nama + ' belum tersimpan di perangkat — butuh internet untuk mengambilnya.');
+    }
     if (d.lokasi === 'drive') {
       const r = await gfetch(DRIVE_API + '/' + encodeURIComponent(d.driveId) + '?alt=media');
       if (r.status === 404) throw new Error(d.nama + ' tidak ditemukan di Google Drive akun ini.');
@@ -2056,7 +2075,8 @@
   async function mergeGo() {
     const docs = S.mergeSel.map(id => S.docs.find(d => d.id === id)).filter(Boolean);
     if (docs.length < 2) { toast('Pilih minimal 2 dokumen.', true); return; }
-    if (!driveTokenValid()) {                       // jendela izin Google langsung dari klik
+    const offline = navigator.onLine === false;   // v3.20
+    if (!offline && !driveTokenValid()) {                       // jendela izin Google langsung dari klik
       if (!driveInfo()) { S.afterDrive = mergeGo; openDriveIntro(); return; }
       try { await driveRequestToken(); } catch (e) { toast(e.message, true); return; }
     }
@@ -2077,6 +2097,13 @@
       if (blob.size > S.maksUploadMb * 1024 * 1024) throw new Error('PDF gabungan ' + fmtSize(blob.size / 1024) + ' melebihi batas ' + S.maksUploadMb + ' MB.');
       const folderNama = folderOf(docs[0]);
       const nama = 'Gabungan_' + defaultName().replace(/^Scan_/, '') + '.pdf';
+      if (offline || navigator.onLine === false) {   // v3.20: offline → antrean Drive
+        const hq = out.getPageCount(); idle();
+        await masukAntre(blob, { nama: nama, folder: folderNama, halaman: hq, ocr: false, kertas: docs[0].kertas || 'A4' });
+        S.mergeSel = []; goHome(); renderDocs();
+        toast('Offline — PDF gabungan disimpan di perangkat, masuk antrean Drive ✓');
+        return;
+      }
       busy('Menyiapkan folder di Google Drive Anda…', 80);
       const folderId = await driveSubfolder(folderNama);
       const f = await driveUpload(blob, nama, folderId, p => busy('Mengunggah ke Google Drive Anda…', 80 + Math.round(p * 18)));
@@ -2557,6 +2584,7 @@
     'edit-go': () => {
       if (!isEditing()) { closeSheet(); return; }
       if (S.editMode === 'timpa' && S.editDoc.lokasi === 'drive') {
+        if (navigator.onLine === false) { toast('Sedang offline: menimpa file di Drive butuh internet. Pilih "Simpan sebagai dokumen baru" agar masuk antrean.', true); return; }   // v3.20
         const tok = ensureDriveToken();                   // langsung dari klik
         closeSheet(); timpaDok(tok);
         return;
@@ -2704,6 +2732,7 @@
   function simpanCache(id, blob) {
     if (!id || !blob || blob.size > 25 * 1024 * 1024) return;
     PDF_CACHE.delete(id); PDF_CACHE.set(id, blob);
+    try { simpanPdfPerangkat(id, blob); } catch (e) { /* v3.20 */ }
     while (PDF_CACHE.size > 4) PDF_CACHE.delete(PDF_CACHE.keys().next().value);
   }
   const FOLDER_OK = {};
@@ -3969,6 +3998,175 @@
       '<ol class="ios-steps"><li>Buka menu browser <b>⋮</b> (kanan atas).</li><li>Pilih <b>Instal aplikasi</b> atau <b>Tambahkan ke layar utama</b>.</li></ol>' +
       '<button class="btn btn-primary btn-block" data-act="sheet-close">Mengerti</button>');
   };
+
+
+  // ============================================================
+  // v3.20 · MODE OFFLINE — tanda Offline, antrean simpan ke Drive, salinan PDF di perangkat
+  // ============================================================
+  const IDB = { db: null };
+  function idbBuka() {
+    if (IDB.db) return Promise.resolve(IDB.db);
+    return new Promise((res, rej) => {
+      if (!window.indexedDB) { rej(new Error('Penyimpanan perangkat tidak tersedia.')); return; }
+      const r = indexedDB.open('sd_offline', 1);
+      r.onupgradeneeded = () => {
+        const db = r.result;
+        if (!db.objectStoreNames.contains('antre')) db.createObjectStore('antre', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('pdf')) db.createObjectStore('pdf', { keyPath: 'id' });
+      };
+      r.onsuccess = () => { IDB.db = r.result; res(IDB.db); };
+      r.onerror = () => rej(r.error || new Error('Penyimpanan perangkat gagal dibuka.'));
+    });
+  }
+  function idbJalan(store, mode, fn) {
+    return idbBuka().then(db => new Promise((res, rej) => {
+      const tx = db.transaction(store, mode), q = fn(tx.objectStore(store)); let out;
+      if (q) q.onsuccess = () => { out = q.result; };
+      tx.oncomplete = () => res(out);
+      tx.onerror = tx.onabort = () => rej(tx.error || new Error('Penyimpanan perangkat penuh atau gagal.'));
+    }));
+  }
+  const idbPut = (s, v) => idbJalan(s, 'readwrite', st => st.put(v));
+  const idbGet = (s, k) => idbJalan(s, 'readonly', st => st.get(k));
+  const idbDel = (s, k) => idbJalan(s, 'readwrite', st => st.delete(k));
+  const idbAll = s => idbJalan(s, 'readonly', st => st.getAll());
+
+  // --- salinan PDF di perangkat (dokumen yang pernah dibuka/disimpan bisa dibuka lagi saat offline) ---
+  function simpanPdfPerangkat(id, blob) {
+    if (!id || !blob || blob.size > 25 * 1024 * 1024) return;
+    idbPut('pdf', { id: id, blob: blob, t: Date.now() }).then(() => idbAll('pdf')).then(all => {
+      all.sort((a, b) => b.t - a.t);
+      let total = 0;
+      all.forEach((x, i) => { total += (x.blob && x.blob.size) || 0; if (i >= 30 || total > 150 * 1024 * 1024) idbDel('pdf', x.id).catch(() => {}); });
+    }).catch(() => {});
+  }
+  async function pdfPerangkat(id) {
+    try { const x = await idbGet('pdf', id); return x && x.blob ? x.blob : null; } catch (e) { return null; }
+  }
+
+  // --- antrean "Menunggu dikirim ke Drive" ---
+  const ANTRE = { n: 0, kirim: false };
+  function jaringanPutus(e) { return navigator.onLine === false || /terhubung|terputus|offline|Failed to fetch|NetworkError|Load failed/i.test(String((e && e.message) || e)); }
+  async function masukAntre(blob, info) {
+    const item = Object.assign({ id: 'q' + Date.now() + Math.random().toString(36).slice(2, 7), blob: blob, email: S.me ? S.me.email : '', t: Date.now(), ukuranKb: Math.round(blob.size / 1024) }, info);
+    await idbPut('antre', item);
+    await segarkanAntre();
+    return item;
+  }
+  async function daftarAntre() {
+    try {
+      const em = S.me ? S.me.email : '';
+      return ((await idbAll('antre')) || []).filter(x => !em || !x.email || x.email === em).sort((a, b) => a.t - b.t);
+    } catch (e) { return []; }
+  }
+  async function segarkanAntre() { const l = await daftarAntre(); ANTRE.n = l.length; tampilAntre(); return l; }
+  function tampilAntre() {
+    const el = $('#antre-pill'); if (!el) return;
+    el.classList.toggle('hidden', !(ANTRE.n > 0 && S.screen === 'home'));
+    $('#antre-teks').textContent = ANTRE.n + ' PDF menunggu dikirim ke Drive';
+    const b = $('#antre-kirim');
+    b.disabled = navigator.onLine === false || ANTRE.kirim;
+    b.textContent = ANTRE.kirim ? 'Mengirim…' : navigator.onLine === false ? 'Offline' : 'Kirim';
+  }
+  /** Simpan PDF di perangkat & masukkan antrean (dipakai saat offline atau koneksi putus saat unggah). */
+  async function simpanOffline(blobSiap) {
+    let blob = blobSiap;
+    if (!blob) {
+      try { blob = await buildPdf(); }
+      catch (e) { idle(); toast('Gagal menyusun PDF: ' + e.message, true); return; }
+    }
+    if (blob.size > S.maksUploadMb * 1024 * 1024) { idle(); toast('PDF ' + fmtSize(blob.size / 1024) + ' melebihi batas ' + S.maksUploadMb + ' MB. Pilih kualitas Standar.', true); return; }
+    const nama = currentFileName(), folderNama = S.saveFolder || 'Lainnya', halaman = S.pages.length;
+    try { await masukAntre(blob, { nama: nama, folder: folderNama, halaman: halaman, ocr: !!(blobSiap && S.ocr), kertas: S.paper }); }
+    catch (e) { idle(); S.lastPdf = blob; toast('Tidak bisa menyimpan di perangkat (' + e.message + '). Tekan tombol bagikan untuk mengunduh PDF.', true); return; }
+    idle();
+    try { localStorage.setItem(LS_LASTFOLDER, folderNama); } catch (e) { /* abaikan */ }
+    S.pages = []; S.lastPdf = null; S.queue = []; S.saveFolder = null;
+    $('#file-name').value = '';
+    goHome(); renderDocs();
+    toast(navigator.onLine === false ? 'Offline — PDF disimpan di perangkat, masuk antrean Drive ✓' : 'Koneksi terputus — PDF disimpan di perangkat, masuk antrean Drive ✓');
+  }
+  /** Kirim semua PDF di antrean ke Drive. dariKlik: boleh membuka jendela izin Google. */
+  async function kirimAntre(dariKlik) {
+    if (ANTRE.kirim) return;
+    if (navigator.onLine === false) { toast('Masih offline. Antrean bisa dikirim setelah internet tersambung.', true); return; }
+    const list = await daftarAntre();
+    if (!list.length) { ANTRE.n = 0; tampilAntre(); return; }
+    if (!driveTokenValid()) {
+      if (!dariKlik) { tampilAntre(); return; }
+      if (!driveInfo()) { S.afterDrive = () => kirimAntre(true); openDriveIntro(); return; }
+      try { await driveRequestToken(); } catch (e) { toast(e.message, true); return; }
+    }
+    ANTRE.kirim = true; tampilAntre();
+    let ok = 0;
+    try {
+      for (let i = 0; i < list.length; i++) {
+        const q = list[i], lbl = 'Mengirim ' + (i + 1) + ' dari ' + list.length + ' ke Google Drive Anda…';
+        busy(lbl, 0);
+        const folder = await driveSubfolder(q.folder || 'Lainnya');
+        const f = await driveUpload(q.blob, q.nama, folder, p => busy(lbl, Math.round(p * 100)));
+        await idbDel('antre', q.id);
+        ok++;
+        simpanCache(f.id, q.blob);
+        const r = await api('doc.register', { driveId: f.id, nama: f.name || q.nama, halaman: q.halaman, ocr: !!q.ocr, kertas: q.kertas || 'A4', ukuranKb: q.ukuranKb, folder: q.folder || 'Lainnya' });
+        if (r && r.success) S.docs.unshift(r.data);
+        else toast(q.nama + ' sudah di Google Drive Anda, tapi belum tercatat di riwayat.', true);
+      }
+      idle(); toast(ok + ' PDF terkirim ke Google Drive Anda ✓');
+    } catch (e) {
+      idle(); toast('Pengiriman berhenti: ' + e.message + (ok ? ' (' + ok + ' sudah terkirim)' : ''), true);
+    }
+    ANTRE.kirim = false;
+    renderDocs(); segarkanAntre();
+  }
+  async function bukaAntre() {
+    const l = await segarkanAntre();
+    if (!l.length) { toast('Tidak ada PDF yang menunggu.'); return; }
+    const on = navigator.onLine !== false;
+    openSheet('Menunggu dikirim ke Drive',
+      '<p class="muted small">PDF ini tersimpan aman di perangkat. ' + (on ? 'Ketuk <b>Kirim semua</b> untuk mengunggah ke Google Drive Anda.' : 'Bisa dikirim setelah internet tersambung.') + '</p>' +
+      '<div class="antre-list">' + l.map(q =>
+        '<div class="antre-row"><span class="antre-ic">' + icCloud(18) + '</span>' +
+        '<span class="antre-info"><b>' + esc(q.nama) + '</b><span>' + esc(q.folder || 'Lainnya') + ' · ' + (q.halaman || 1) + ' hlm · ' + fmtSize(q.ukuranKb) + ' · ' + esc(fmtDate(new Date(q.t).toISOString())) + '</span></span>' +
+        '<button class="icon-btn" data-act="antre-unduh" data-id="' + q.id + '" aria-label="Unduh PDF">' + IC.down + '</button>' +
+        '<button class="icon-btn antre-hapus" data-act="antre-hapus" data-id="' + q.id + '" aria-label="Hapus dari antrean">' + IC.trash + '</button></div>').join('') + '</div>' +
+      '<button class="btn btn-primary btn-block" data-act="antre-kirim-semua"' + (on ? '' : ' disabled') + '>' + icCloud(20) + (on ? ' Kirim semua sekarang' : ' Menunggu internet') + '</button>');
+  }
+  Object.assign(ACT, {
+    'antre-buka': () => bukaAntre(),
+    'antre-kirim': () => kirimAntre(true),
+    'antre-kirim-semua': () => { closeSheet(); kirimAntre(true); },
+    'antre-unduh': async el => { const q = await idbGet('antre', el.dataset.id).catch(() => null); if (q && q.blob) shareBlob(q.blob, q.nama); },
+    'antre-hapus': async el => {
+      if (el.dataset.yakin !== '1') { el.dataset.yakin = '1'; el.classList.add('yakin'); toast('Ketuk sekali lagi untuk menghapus PDF ini dari perangkat.'); return; }
+      await idbDel('antre', el.dataset.id).catch(() => {});
+      const l = await segarkanAntre();
+      if (l.length) bukaAntre(); else closeSheet();
+      toast('Dihapus dari antrean.');
+    }
+  });
+
+  // --- tanda Offline + kembali online ---
+  function tampilNet() { const p = $('#net-pill'); if (p) p.classList.toggle('hidden', !(navigator.onLine === false && S.screen === 'home')); }
+  function siapkanOffline() {
+    if (navigator.onLine === false || !('serviceWorker' in navigator)) return;
+    navigator.serviceWorker.ready.then(r => { if (r.active) r.active.postMessage({ t: 'siapkan', hemat: !!(navigator.connection && navigator.connection.saveData) }); }).catch(() => {});
+  }
+  window.addEventListener('offline', () => { tampilNet(); tampilAntre(); toast('Anda offline — scan & simpan tetap bisa, PDF masuk antrean Drive.'); });
+  window.addEventListener('online', () => {
+    tampilNet(); tampilAntre();
+    if (S.screen === 'login') { loginError(''); initGoogle(); }
+    if (S.token && S.me) refreshBoot();
+    segarkanAntre().then(l => {
+      if (!l.length) { toast('Kembali online ✓'); return; }
+      if (driveTokenValid()) kirimAntre(false);
+      else toast('Kembali online — ' + l.length + ' PDF menunggu, ketuk Kirim.');
+    });
+    siapkanOffline();
+  });
+  tampilNet();
+  segarkanAntre();
+  window.addEventListener('load', () => setTimeout(siapkanOffline, 4000));
 
   bindCropHandles();
   boot();
